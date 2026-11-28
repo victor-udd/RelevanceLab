@@ -1,0 +1,70 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// A named collection of queries, candidate results, and judgements.
+model Dataset {
+  id          String          @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  createdAt   DateTime        @default(now())
+  queries     Query[]
+  runs        EvaluationRun[]
+}
+
+model Query {
+  id        String         @id @default(uuid()) @db.Uuid
+  datasetId String         @db.Uuid
+  queryText String
+  createdAt DateTime       @default(now())
+  dataset   Dataset        @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  results   SearchResult[]
+
+  @@index([datasetId, createdAt])
+}
+
+/// One candidate returned for a query. `rank` is the 1-based ordering key.
+model SearchResult {
+  id        String      @id @default(uuid()) @db.Uuid
+  queryId   String      @db.Uuid
+  resultId  String
+  rank      Int
+  title     String?
+  url       String?
+  snippet   String?
+  query     Query       @relation(fields: [queryId], references: [id], onDelete: Cascade)
+  judgement Judgement?
+
+  @@unique([queryId, rank])
+  @@unique([queryId, resultId])
+  @@index([queryId])
+}
+
+/// Human relevance label. One judgement per search result; duplicates are rejected.
+model Judgement {
+  id             String       @id @default(uuid()) @db.Uuid
+  searchResultId String       @unique @db.Uuid
+  relevanceGrade Int
+  reviewer       String
+  createdAt      DateTime     @default(now())
+  searchResult   SearchResult @relation(fields: [searchResultId], references: [id], onDelete: Cascade)
+}
+
+/// A stored metric run. `metrics` includes the formula version and parameters
+/// so later code changes cannot silently redefine an old result.
+model EvaluationRun {
+  id              String   @id @default(uuid()) @db.Uuid
+  datasetId       String   @db.Uuid
+  k               Int
+  binaryThreshold Int
+  metrics         Json
+  createdAt       DateTime @default(now())
+  dataset         Dataset  @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+
+  @@index([datasetId, createdAt])
+}
