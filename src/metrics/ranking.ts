@@ -18,50 +18,76 @@
  *
  * metricVersion is stored with every run. Bump it if a formula changes.
  */
+import type { MetricsReport, QueryMetrics } from '../domain/records.js';
+
 export const METRIC_VERSION = 1;
 
-export function evaluateDataset(queries, { k, binaryThreshold }) {
-  const queryMetrics = queries.map((query) => ({
+export type ScoredResult = {
+  resultId: string;
+  rank: number;
+  relevanceGrade?: number | null;
+};
+
+export type QueryScore = {
+  resultCount: number;
+  judgedResultCount: number;
+  relevantCount: number;
+  precisionAtK: number;
+  recallAtK: number | null;
+  reciprocalRank: number;
+  ndcgAtK: number;
+};
+
+type MetricQuery = {
+  id: string;
+  queryText: string;
+  results: ScoredResult[];
+};
+
+export function evaluateDataset(
+  queries: MetricQuery[],
+  options: { k: number; binaryThreshold: number },
+): MetricsReport {
+  const queryMetrics: QueryMetrics[] = queries.map((query) => ({
     queryId: query.id,
     queryText: query.queryText,
-    ...evaluateQuery(query.results, { k, binaryThreshold }),
+    ...evaluateQuery(query.results, options),
   }));
 
   return {
     metricVersion: METRIC_VERSION,
-    k,
-    binaryThreshold,
+    k: options.k,
+    binaryThreshold: options.binaryThreshold,
     unjudgedGrade: 0,
     queryCount: queryMetrics.length,
     precisionAtK: mean(queryMetrics.map((query) => query.precisionAtK)),
-    recallAtK: mean(
-      queryMetrics.map((query) => query.recallAtK).filter((value) => value !== null),
-    ),
+    recallAtK: mean(queryMetrics.map((query) => query.recallAtK).filter(isNumber)),
     mrr: mean(queryMetrics.map((query) => query.reciprocalRank)),
     ndcgAtK: mean(queryMetrics.map((query) => query.ndcgAtK)),
     queries: queryMetrics,
   };
 }
 
-export function evaluateQuery(results, { k, binaryThreshold }) {
+export function evaluateQuery(
+  results: ScoredResult[],
+  options: { k: number; binaryThreshold: number },
+): QueryScore {
   const ordered = [...results].sort(
     (left, right) => left.rank - right.rank || left.resultId.localeCompare(right.resultId),
   );
   const grades = ordered.map((result) =>
-    result.relevanceGrade === null || result.relevanceGrade === undefined
-      ? 0
-      : result.relevanceGrade,
+    result.relevanceGrade === null || result.relevanceGrade === undefined ? 0 : result.relevanceGrade,
   );
   const judgedResultCount = ordered.filter(
     (result) => result.relevanceGrade !== null && result.relevanceGrade !== undefined,
   ).length;
-  const relevant = grades.map((grade) => grade >= binaryThreshold);
-  const relevantInTop = relevant.slice(0, k).filter(Boolean).length;
+  const relevant = grades.map((grade) => grade >= options.binaryThreshold);
+  const relevantInTop = relevant.slice(0, options.k).filter(Boolean).length;
   const relevantCount = relevant.filter(Boolean).length;
   const firstRelevant = relevant.indexOf(true);
 
-  const topGrades = grades.slice(0, k);
-  const idealGrades = [...grades].sort((left, right) => right - left).slice(0, k);
+  const topGrades = grades.slice(0, options.k);
+  const idealGrades = [...grades].sort((left, right) => right - left).slice(0, options.k);
   const dcg = discountedCumulativeGain(topGrades);
   const idcg = discountedCumulativeGain(idealGrades);
 
@@ -69,14 +95,14 @@ export function evaluateQuery(results, { k, binaryThreshold }) {
     resultCount: ordered.length,
     judgedResultCount,
     relevantCount,
-    precisionAtK: relevantInTop / k,
+    precisionAtK: relevantInTop / options.k,
     recallAtK: relevantCount === 0 ? null : relevantInTop / relevantCount,
     reciprocalRank: firstRelevant === -1 ? 0 : 1 / (firstRelevant + 1),
     ndcgAtK: idcg === 0 ? 0 : dcg / idcg,
   };
 }
 
-function discountedCumulativeGain(grades) {
+function discountedCumulativeGain(grades: number[]): number {
   return grades.reduce((sum, grade, index) => {
     const gain = 2 ** grade - 1;
     const discount = Math.log2(index + 2);
@@ -84,7 +110,11 @@ function discountedCumulativeGain(grades) {
   }, 0);
 }
 
-function mean(values) {
+function mean(values: number[]): number | null {
   if (values.length === 0) return null;
   return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function isNumber(value: number | null): value is number {
+  return value !== null;
 }

@@ -1,6 +1,7 @@
-import express from 'express';
 import cors from 'cors';
+import express from 'express';
 import helmet from 'helmet';
+import type { EvaluationRepository } from './domain/records.js';
 import { createDatasetController } from './controllers/datasets.js';
 import { createEvaluationController } from './controllers/evaluations.js';
 import { createJudgementController } from './controllers/judgements.js';
@@ -14,11 +15,7 @@ import { createJudgementRouter } from './routes/judgements.js';
 import { openApiRouter } from './routes/openapi.js';
 import { createEvaluationService } from './services/evaluation.js';
 
-export function createApp({ repository }) {
-  if (!repository) {
-    throw new Error('createApp requires a repository');
-  }
-
+export function createApp({ repository }: { repository: EvaluationRepository }) {
   const service = createEvaluationService(repository);
   const app = express();
 

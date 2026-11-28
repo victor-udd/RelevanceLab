@@ -1,7 +1,8 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
+import type { EvaluationRepository, MetricsReport } from '../domain/records.js';
 import { HttpError } from '../errors/http-error.js';
 
-export function createPrismaRepository(prisma) {
+export function createPrismaRepository(prisma: PrismaClient): EvaluationRepository {
   return {
     async createDataset({ name, description }) {
       return prisma.dataset.create({
@@ -99,9 +100,10 @@ export function createPrismaRepository(prisma) {
 
     async createEvaluationRun({ datasetId, k, binaryThreshold, metrics }) {
       try {
-        return await prisma.evaluationRun.create({
-          data: { datasetId, k, binaryThreshold, metrics },
+        const run = await prisma.evaluationRun.create({
+          data: { datasetId, k, binaryThreshold, metrics: toJson(metrics) },
         });
+        return { ...run, metrics };
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
           return null;
@@ -111,12 +113,18 @@ export function createPrismaRepository(prisma) {
     },
 
     async getEvaluationRun(id) {
-      return prisma.evaluationRun.findUnique({ where: { id } });
+      const run = await prisma.evaluationRun.findUnique({ where: { id } });
+      if (!run) return null;
+      return { ...run, metrics: run.metrics as MetricsReport };
     },
   };
 }
 
-function mapPrismaError(error) {
+function toJson(metrics: MetricsReport): Prisma.InputJsonValue {
+  return metrics as unknown as Prisma.InputJsonValue;
+}
+
+function mapPrismaError(error: unknown): unknown {
   if (error instanceof HttpError) return error;
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
     return new HttpError(409, 'CONFLICT', 'Unique constraint failed');

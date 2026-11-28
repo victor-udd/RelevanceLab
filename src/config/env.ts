@@ -15,6 +15,8 @@ const envSchema = z.object({
     }),
 });
 
-export function loadConfig(env) {
+export type AppConfig = z.infer<typeof envSchema>;
+
+export function loadConfig(env: Record<string, string | undefined>): AppConfig {
   return envSchema.parse(env);
 }

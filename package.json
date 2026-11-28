@@ -2,14 +2,16 @@
   "name": "relevancelab",
   "version": "0.1.0",
   "description": "Search relevance evaluation API. Computes Precision@K, Recall@K, MRR, and NDCG@K from human judgements.",
-  "main": "src/server.js",
+  "main": "dist/server.js",
   "type": "module",
   "private": true,
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/server.js",
-    "dev": "node --env-file-if-exists=.env --watch src/server.js",
-    "test": "node node_modules/vitest/vitest.mjs run",
-    "test:watch": "node node_modules/vitest/vitest.mjs",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "dev": "node --env-file-if-exists=.env --import tsx --watch src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "db:start": "docker compose up -d",
     "db:stop": "docker compose stop",
     "db:generate": "prisma generate",
@@ -30,8 +32,14 @@
     "zod": "^4.1.13"
   },
   "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.10.1",
+    "@types/supertest": "^6.0.3",
     "prisma": "^6.19.3",
     "supertest": "^7.1.4",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   },
   "allowScripts": {

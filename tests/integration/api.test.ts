@@ -1,9 +1,10 @@
+import type { Express } from 'express';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { createMemoryRepository } from '../../src/repositories/memory.js';
 
-async function label(app, searchResultId, relevanceGrade, reviewer = 'ada') {
+async function label(app: Express, searchResultId: string, relevanceGrade: number, reviewer = 'ada') {
   const response = await request(app)
     .post('/api/judgements')
     .send({ judgements: [{ searchResultId, relevanceGrade, reviewer }] });
@@ -12,7 +13,7 @@ async function label(app, searchResultId, relevanceGrade, reviewer = 'ada') {
 }
 
 describe('RelevanceLab API', () => {
-  let app;
+  let app: Express;
 
   beforeEach(() => {
     app = createApp({ repository: createMemoryRepository() });

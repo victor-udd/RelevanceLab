@@ -24,7 +24,7 @@ The service is deterministic. It does not ask a language model whether a result 
 ## Layout
 
 ```text
-src/metrics/ranking.js     pure metric functions
+src/metrics/ranking.ts     pure metric functions
 src/services/evaluation.js dataset and run workflow
 src/repositories/          in-memory and Prisma persistence
 src/routes/                HTTP adapters

@@ -59,3 +59,11 @@ export const evaluationIdSchema = z.object({
     id: z.uuid(),
   }),
 });
+
+export type CreateDatasetBody = z.infer<typeof createDatasetSchema>['body'];
+export type DatasetIdParams = z.infer<typeof datasetIdSchema>['params'];
+export type AddQueryBody = z.infer<typeof addQuerySchema>['body'];
+export type AddQueryParams = z.infer<typeof addQuerySchema>['params'];
+export type AddJudgementsBody = z.infer<typeof addJudgementsSchema>['body'];
+export type RunEvaluationBody = z.infer<typeof runEvaluationSchema>['body'];
+export type EvaluationIdParams = z.infer<typeof evaluationIdSchema>['params'];

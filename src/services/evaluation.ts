@@ -1,7 +1,30 @@
+import type {
+  DatasetDetails,
+  DatasetRecord,
+  EvaluationRepository,
+  EvaluationRunRecord,
+  JudgementRecord,
+  NewJudgement,
+  NewResult,
+  QueryRecord,
+} from '../domain/records.js';
 import { HttpError } from '../errors/http-error.js';
 import { evaluateDataset } from '../metrics/ranking.js';
 
-export function createEvaluationService(repository) {
+export type EvaluationService = {
+  createDataset(input: { name: string; description?: string }): Promise<DatasetRecord>;
+  getDataset(id: string): Promise<DatasetDetails>;
+  addQuery(datasetId: string, input: { queryText: string; results: NewResult[] }): Promise<QueryRecord>;
+  addJudgements(items: NewJudgement[]): Promise<JudgementRecord[]>;
+  runEvaluation(input: {
+    datasetId: string;
+    k: number;
+    binaryThreshold: number;
+  }): Promise<EvaluationRunRecord>;
+  getEvaluation(id: string): Promise<EvaluationRunRecord>;
+};
+
+export function createEvaluationService(repository: EvaluationRepository): EvaluationService {
   return {
     async createDataset(input) {
       return repository.createDataset(input);
@@ -58,9 +81,9 @@ export function createEvaluationService(repository) {
   };
 }
 
-function assertUniqueResults(results) {
-  const ranks = new Set();
-  const ids = new Set();
+function assertUniqueResults(results: NewResult[]) {
+  const ranks = new Set<number>();
+  const ids = new Set<string>();
   for (const result of results) {
     if (ranks.has(result.rank)) {
       throw new HttpError(409, 'CONFLICT', `Duplicate rank ${result.rank}`);
@@ -73,8 +96,8 @@ function assertUniqueResults(results) {
   }
 }
 
-function assertUniqueJudgementTargets(items) {
-  const seen = new Set();
+function assertUniqueJudgementTargets(items: NewJudgement[]) {
+  const seen = new Set<string>();
   for (const item of items) {
     if (seen.has(item.searchResultId)) {
       throw new HttpError(409, 'CONFLICT', 'Duplicate searchResultId in request');

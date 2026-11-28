@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateDataset, evaluateQuery } from '../../src/metrics/ranking.js';
+import { evaluateDataset, evaluateQuery, type ScoredResult } from '../../src/metrics/ranking.js';
 
 const K = 3;
 const THRESHOLD = 2;
 
-function query(results) {
+function query(results: ScoredResult[]) {
   return evaluateQuery(results, { k: K, binaryThreshold: THRESHOLD });
 }
 
