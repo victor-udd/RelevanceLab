@@ -74,15 +74,18 @@ TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:55433/relevancelab_test?schema
 | GET | `/health` | Process health |
 | GET | `/openapi.json` | OpenAPI document |
 | POST | `/api/datasets` | Create a dataset |
+| GET | `/api/datasets` | List datasets newest first with cursor pagination |
 | GET | `/api/datasets/:id` | Dataset with queries, qrels, and ranking names |
 | POST | `/api/datasets/:id/queries` | Add a query |
 | POST | `/api/datasets/:id/rankings` | Create a named ranking |
 | PUT | `/api/queries/:queryId/judgements` | Replace the query qrels |
 | PUT | `/api/rankings/:id/queries/:queryId/hits` | Replace that query's ranked hits |
+| GET | `/api/rankings/:id/evaluations` | List a ranking's runs newest first with cursor pagination |
 | POST | `/api/evaluations` | Evaluate a ranking and store the run |
 | GET | `/api/evaluations/:id` | Read a stored run unchanged |
+| POST | `/api/comparisons` | Compare two compatible stored runs |
 
-Successful responses use `{ "success": true, "data": {}, "meta": {} }`. Failures use `{ "success": false, "error": { "code", "message" } }` with a non-200 status.
+Successful responses use `{ "success": true, "data": {}, "meta": {} }`. Failures use `{ "success": false, "error": { "code", "message", "details?", "requestId" } }` with a non-200 status.
 
 ### Example
 
@@ -118,6 +121,27 @@ curl -s -X POST http://127.0.0.1:3000/api/evaluations \
 
 Grades are integers from 0 to 3. `binaryThreshold` defaults to 2. Judged grades at or above the threshold count as relevant for precision, recall, and MRR. NDCG uses the raw grade. Unjudged hits are never binary-relevant, but they occupy precision positions and contribute zero NDCG gain. Hits are exactly `1..n` with no gaps. The exact formulas, version 1 versus version 2, and worked values are in [docs/metrics.md](docs/metrics.md).
 
+### Listing
+
+Both listings use keyset pagination ordered by `createdAt` descending, then `id` descending. `limit` is 1 to 50 and defaults to 20. The response metadata is `{ "limit", "hasMore", "nextCursor" }`; pass `nextCursor` back as `cursor` to fetch the next page. A cursor is opaque and specific to one listing endpoint, so a cursor from another listing is rejected with `400`.
+
+```bash
+curl -s 'http://127.0.0.1:3000/api/datasets?limit=20'
+curl -s 'http://127.0.0.1:3000/api/rankings/RANKING_ID/evaluations?limit=20&cursor=CURSOR'
+```
+
+Run listings return aggregate metrics only. `GET /api/evaluations/:id` still returns the full frozen snapshot.
+
+### Comparison
+
+```bash
+curl -s -X POST http://127.0.0.1:3000/api/comparisons \
+  -H 'Content-Type: application/json' \
+  -d '{"baselineRunId":"BASELINE_ID","candidateRunId":"CANDIDATE_ID"}'
+```
+
+Runs are compatible only when they share the same dataset, `k`, `binaryThreshold`, and `metricVersion`; otherwise the response is `409`. Values come from the stored runs, never from a recomputation. Each metric returns `baseline`, `candidate`, and `delta`, where `delta` is `candidate - baseline` and is `null` when either side is `null`. The response also includes each run's `queryCount`. Queries missing from one side appear once with `null` values and a `null` delta on that side, so a changed query population is visible rather than treated as zero.
+
 ## Decisions
 
 - Human labels are the only relevance signal. Mixing in a model score would make the numbers impossible to check by hand.
@@ -128,6 +152,8 @@ Grades are integers from 0 to 3. `binaryThreshold` defaults to 2. Judged grades 
 - Unjudged hits keep their precision slot and contribute zero NDCG gain, but they are never binary-relevant, even at threshold 0. Leaving them out of the denominator would reward missing labels.
 - One qrel per `(query, document)`. Replacing a grade updates that row; a duplicate document in one request is a 409.
 - Each run freezes `metricVersion`, `k`, `binaryThreshold`, and the hit and qrel snapshot in the stored JSON.
+- Listings use keyset cursors on `(createdAt, id)` instead of offsets, so inserts cannot shift a page and repeat or skip rows. Cursors name their resource and are rejected by other listings.
+- Comparison reads the stored run documents. It never recomputes metrics with current qrels or hits, and it does not treat a missing query population as zero.
 
 ## Limitations
 
