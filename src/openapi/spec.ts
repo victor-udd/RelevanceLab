@@ -508,7 +508,7 @@ export const openApiSpec = {
           ndcgAtK: nullableNumber,
           queries: {
             type: 'array',
-            items: { oneOf: [ref('QueryMetrics'), ref('QueryMetricsV2')] },
+            items: { anyOf: [ref('QueryMetrics'), ref('QueryMetricsV2')] },
           },
         },
       },
