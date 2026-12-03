@@ -15,13 +15,13 @@ RelevanceLab stores the metric parameters with every evaluation run (`metricVers
 
 A qrel is a grade for one `(query, document)` pair. It is independent of any ranking, so two rankings of the same dataset are scored against the same labels.
 
-A hit with no qrel is unjudged. It scores as grade 0 for every metric and occupies a precision slot. The run records `unjudgedGrade: 0` and marks each hit with `judged: true` or `false`.
+A hit with no qrel is unjudged. The run marks every hit with `judged: true` or `judged: false`; `judgedResultCount` counts judged hits only, while `unjudgedResultCount` counts unjudged hits separately. An unjudged hit has `relevanceGrade: null`, occupies a Precision@K position, and contributes gain 0 to NDCG@K.
 
 ## Binary relevance
 
 Precision@K, Recall@K, and MRR use one threshold. The default is 2, so grades 2 and 3 are relevant and grades 0 and 1 are not. Callers can set `binaryThreshold` from 0 to 3 on the evaluation request. NDCG does not use this threshold.
 
-Threshold 0 makes every explicit grade relevant, including explicit zeros. Unjudged hits still score grade 0, but they are not qrels, so they never enter the recall denominator or numerator.
+Version 2 makes every judged grade relevant at threshold 0, including explicit zeros. Unjudged hits are never binary-relevant: they do not count in the Precision@K numerator, in MRR, or in the Recall@K numerator or denominator. They still occupy a Precision@K position and contribute zero gain to NDCG@K. Version 1 keeps its original behavior, where an unjudged result defaults to grade 0 and can therefore cross threshold 0.
 
 ## Ordering
 
@@ -31,13 +31,19 @@ Version 1 accepted gaps. Its fixtures sort by rank and use position, so a stored
 
 ## Precision@K
 
-Both versions:
+Version 2:
 
 ```text
-precision@k = (number of top-k hits with grade >= threshold) / k
+precision@k = (number of top-k judged hits with grade >= threshold) / k
 ```
 
-The denominator is always `k`. If the ranking has fewer than `k` hits, the missing positions count as not relevant. An empty list scores 0.
+Version 1 keeps its original formula, which defaults an unjudged result to grade 0:
+
+```text
+precision@k = (number of top-k results with grade >= threshold) / k
+```
+
+In both versions the denominator is always `k`. If the ranking has fewer than `k` hits, the missing positions count as not relevant. An empty list scores 0. In version 2 an unjudged hit occupies a top-k position but never counts as relevant.
 
 ## Recall@K
 
@@ -56,7 +62,7 @@ The dataset recall is the mean of the query recalls that are not `null`. If ever
 
 ## Mean reciprocal rank
 
-For one query, reciprocal rank is `1 / position` of the first hit at or above the threshold. It is `0` when no hit is relevant. MRR is the mean of those values across queries, including zeros. Both versions use the first relevant hit anywhere in the list, not only the top K.
+In version 2, reciprocal rank is `1 / position` of the first judged hit at or above the threshold. Unjudged hits never match. It is `0` when no judged hit is relevant. MRR is the mean of those values across queries, including zeros. Both versions use the first relevant hit anywhere in the list, not only the top K; version 1 keeps its original default-grade behavior for unjudged results.
 
 ## NDCG@K
 
@@ -151,6 +157,7 @@ Precision, MRR, and NDCG are macro-averages over every query. An empty dataset r
 Each version 2 run stores, per query:
 
 - `hits`: `documentId`, `rank`, `relevanceGrade` or `null`, and `judged`;
+- `judgedResultCount` and `unjudgedResultCount`, which partition the hits;
 - `missingQrels`: every qrel not retrieved, with its grade;
 - `missingRelevantDocumentIds`: the unretrieved qrels at or above the threshold.
 

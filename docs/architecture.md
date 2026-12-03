@@ -49,6 +49,6 @@ It does not retrieve documents, call a search engine, or decide that a result is
 
 Version 1 is kept for the original fixtures and old runs. It only sees documents submitted in the query's result list.
 
-Version 2 is used for all new runs. Recall divides by all relevant qrels for the query, including documents the ranking never returned. The NDCG ideal list is built from all qrels, so a relevant document that was never retrieved lowers the score. Unjudged hits score grade 0 and occupy a precision slot.
+Version 2 is used for all new runs. Recall divides by all relevant qrels for the query, including documents the ranking never returned. The NDCG ideal list is built from all qrels, so a relevant document that was never retrieved lowers the score. Unjudged hits occupy a precision position, contribute zero NDCG gain, and are never binary-relevant.
 
 See [metrics.md](metrics.md) for the formulas and worked values.

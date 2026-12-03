@@ -116,7 +116,7 @@ curl -s -X POST http://127.0.0.1:3000/api/evaluations \
   -d '{"rankingId":"RANKING_ID","k":10}'
 ```
 
-Grades are integers from 0 to 3. `binaryThreshold` defaults to 2. Grades at or above the threshold count as relevant for precision, recall, and MRR. NDCG uses the raw grade. Hits are exactly `1..n` with no gaps. The exact formulas, version 1 versus version 2, and worked values are in [docs/metrics.md](docs/metrics.md).
+Grades are integers from 0 to 3. `binaryThreshold` defaults to 2. Judged grades at or above the threshold count as relevant for precision, recall, and MRR. NDCG uses the raw grade. Unjudged hits are never binary-relevant, but they occupy precision positions and contribute zero NDCG gain. Hits are exactly `1..n` with no gaps. The exact formulas, version 1 versus version 2, and worked values are in [docs/metrics.md](docs/metrics.md).
 
 ## Decisions
 
@@ -125,7 +125,7 @@ Grades are integers from 0 to 3. `binaryThreshold` defaults to 2. Grades at or a
 - Version 2 recall and IDCG count relevant qrels that were never retrieved. A missing document cannot inflate a score.
 - Precision uses `k` as the denominator, including empty slots, which is the trec_eval convention. A system that returns two good results for K = 10 is not scored as precision 1.
 - Recall is null when the query has no relevant qrel, so those queries do not pull the average toward zero or toward one.
-- Unjudged hits count as grade 0 and keep their precision slot. Leaving them out would reward missing labels.
+- Unjudged hits keep their precision slot and contribute zero NDCG gain, but they are never binary-relevant, even at threshold 0. Leaving them out of the denominator would reward missing labels.
 - One qrel per `(query, document)`. Replacing a grade updates that row; a duplicate document in one request is a 409.
 - Each run freezes `metricVersion`, `k`, `binaryThreshold`, and the hit and qrel snapshot in the stored JSON.
 

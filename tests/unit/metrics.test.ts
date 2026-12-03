@@ -441,24 +441,59 @@ describe('evaluateRankingQuery (metric version 2)', () => {
     expect(metrics.ndcgAtK).toBeCloseTo(0.6806060567602009, 12);
   });
 
-  it('makes explicit zero grades relevant at threshold 0 without breaking recall', () => {
+  it('makes judged zero grades relevant at threshold 0 and ignores unjudged hits', () => {
+    const metrics = scoreV2(
+      {
+        hits: [
+          { documentId: 'unjudged', rank: 1 },
+          { documentId: 'zero', rank: 2 },
+        ],
+        qrels: [{ documentId: 'zero', relevanceGrade: 0 }],
+      },
+      { k: 2, binaryThreshold: 0 },
+    );
+
+    // The judged zero is binary-relevant at threshold 0. The unjudged hit keeps
+    // the first precision position and the first reciprocal-rank position, but
+    // it is never treated as relevant.
+    expect(metrics).toMatchObject({
+      resultCount: 2,
+      judgedResultCount: 1,
+      unjudgedResultCount: 1,
+      qrelCount: 1,
+      relevantQrelCount: 1,
+      relevantCount: 1,
+      precisionAtK: 1 / 2,
+      recallAtK: 1,
+      reciprocalRank: 1 / 2,
+      ndcgAtK: 0,
+    });
+  });
+
+  it('keeps an all-unjudged ranking irrelevant at threshold 0', () => {
     const metrics = scoreV2(
       {
         hits: [
           { documentId: 'a', rank: 1 },
           { documentId: 'b', rank: 2 },
         ],
-        qrels: [{ documentId: 'a', relevanceGrade: 0 }],
+        qrels: [],
       },
       { k: 2, binaryThreshold: 0 },
     );
 
-    // Both hits score grade 0 for precision, but only the judged document is
-    // part of the recall denominator.
-    expect(metrics.precisionAtK).toBe(1);
-    expect(metrics.recallAtK).toBe(1);
-    expect(metrics.reciprocalRank).toBe(1);
-    expect(metrics.ndcgAtK).toBe(0);
+    expect(metrics).toMatchObject({
+      resultCount: 2,
+      judgedResultCount: 0,
+      unjudgedResultCount: 2,
+      qrelCount: 0,
+      relevantQrelCount: 0,
+      relevantCount: 0,
+      precisionAtK: 0,
+      recallAtK: null,
+      reciprocalRank: 0,
+      ndcgAtK: 0,
+    });
   });
 
   it('macro-averages defined recalls and keeps empty datasets null', () => {

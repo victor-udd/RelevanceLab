@@ -134,10 +134,9 @@ export function evaluateRankingDataset(
 /**
  * Score one query's ranking against all qrels for that query.
  *
- * Recall numerator counts retrieved documents that have a qrel at or above the
- * threshold, so it can never exceed the qrel denominator. An unjudged hit is
- * not in the qrel set, even when `binaryThreshold` is 0; it still scores grade
- * 0 for NDCG and occupies a precision slot.
+ * Recall uses only judged documents. Unjudged hits have no qrel to retrieve,
+ * so they are never in the numerator or denominator, even at threshold 0.
+ * An unjudged hit still scores grade 0 for NDCG and occupies a precision slot.
  */
 export function evaluateRankingQuery(
   query: RankingQueryInput,
@@ -168,17 +167,18 @@ export function evaluateRankingQuery(
     (qrel) => qrel.relevanceGrade >= options.binaryThreshold,
   );
   const topHits = hits.slice(0, options.k);
-  const relevantInTop = topHits.filter(
-    (hit) => (hit.relevanceGrade ?? 0) >= options.binaryThreshold,
+  // Binary relevance requires an explicit qrel. An unjudged hit scores grade 0
+  // for NDCG and occupies a precision position, but it is never relevant, even
+  // when the threshold is 0.
+  const relevantInTop = topHits.filter((hit) =>
+    isBinaryRelevant(hit, options.binaryThreshold),
   ).length;
-  // Recall uses only judged documents. Unjudged hits have no qrel to retrieve,
-  // so letting them into the numerator could push recall above 1.
-  const relevantQrelsInTop = topHits.filter((hit) => {
-    const grade = qrelByDocument.get(hit.documentId);
-    return grade !== undefined && grade >= options.binaryThreshold;
-  }).length;
-  const relevantCount = grades.filter((grade) => grade >= options.binaryThreshold).length;
-  const firstRelevant = grades.findIndex((grade) => grade >= options.binaryThreshold);
+  const relevantCount = hits.filter((hit) =>
+    isBinaryRelevant(hit, options.binaryThreshold),
+  ).length;
+  const firstRelevant = hits.findIndex((hit) =>
+    isBinaryRelevant(hit, options.binaryThreshold),
+  );
 
   const retrievedDocuments = new Set(ordered.map((hit) => hit.documentId));
   const missingQrels: QrelSnapshot[] = query.qrels
@@ -212,13 +212,17 @@ export function evaluateRankingQuery(
     relevantCount,
     precisionAtK: relevantInTop / options.k,
     recallAtK:
-      relevantQrels.length === 0 ? null : relevantQrelsInTop / relevantQrels.length,
+      relevantQrels.length === 0 ? null : relevantInTop / relevantQrels.length,
     reciprocalRank: firstRelevant === -1 ? 0 : 1 / (firstRelevant + 1),
     ndcgAtK: idcg === 0 ? 0 : dcg / idcg,
     hits,
     missingQrels,
     missingRelevantDocumentIds,
   };
+}
+
+function isBinaryRelevant(hit: HitSnapshot, threshold: number): boolean {
+  return hit.relevanceGrade !== null && hit.relevanceGrade >= threshold;
 }
 
 function allIdealGrades(qrels: SnapshotQrel[]): number[] {
