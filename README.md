@@ -1,16 +1,20 @@
 # RelevanceLab
 
-RelevanceLab scores a search result list against human relevance judgements. It calculates Precision@K, Recall@K, mean reciprocal rank, and NDCG@K, and it stores each evaluation run.
+RelevanceLab scores a ranked list against human relevance judgements. It calculates Precision@K, Recall@K, mean reciprocal rank, and NDCG@K, and it stores each evaluation run with an auditable snapshot.
 
 The service is deterministic. It does not ask a language model whether a result is relevant.
 
 ## What it does
 
 1. Create a dataset.
-2. Add a query and the candidate results for that query, with ranks.
-3. Attach one relevance grade to each result.
-4. Run an evaluation at a chosen K.
-5. Read the stored query-level and aggregate metrics back by id.
+2. Add queries.
+3. Store qrels: one relevance grade per `(query, document)` pair.
+4. Create one or more named rankings for the systems under test.
+5. Submit each ranking's ordered hits per query.
+6. Run an evaluation at a chosen K and threshold.
+7. Read the frozen run back by id.
+
+Qrels are independent of rankings, so several systems can be scored against the same labels. A relevant document that a system never returned still lowers recall and NDCG.
 
 ## Stack
 
@@ -20,20 +24,21 @@ The service is deterministic. It does not ask a language model whether a result 
 - Zod for request and environment validation
 - Vitest and Supertest
 - Pino for logs
+- Strict TypeScript
 
 ## Layout
 
 ```text
-src/metrics/ranking.ts     pure metric functions
-src/services/evaluation.js dataset and run workflow
+src/metrics/ranking.ts     pure metric version 1 and version 2 functions
+src/services/evaluation.ts dataset, qrel, ranking, and run workflow
 src/repositories/          in-memory and Prisma persistence
 src/routes/                HTTP adapters
 prisma/                    schema and migrations
 docs/metrics.md            formulas and worked numbers
-docs/architecture.md       request path
+docs/architecture.md       request path and data model
 ```
 
-A request passes through Zod, a controller, the evaluation service, and a repository. Metric code never talks to the database. The formula version and the K and threshold used for a run are stored on that run. See [docs/architecture.md](docs/architecture.md) and [docs/metrics.md](docs/metrics.md).
+A request passes through Zod, a controller, the evaluation service, and a repository. Metric code never talks to the database. The formula version, K, threshold, and the hit/qrel snapshot used are stored on every run. See [docs/architecture.md](docs/architecture.md) and [docs/metrics.md](docs/metrics.md).
 
 ## Configure and run
 
@@ -54,9 +59,9 @@ npm run dev
 npm test
 ```
 
-Ranking and HTTP tests use the in-memory repository and do not need Postgres. They do not read `.env`.
+Metric and HTTP tests use the in-memory repository and do not need Postgres. They do not read `.env`.
 
-The Postgres suite runs only when `TEST_DATABASE_URL` points at a disposable database that already has migrations applied. It deletes every row in that database before the test.
+The Postgres suite runs only when `TEST_DATABASE_URL` points at a disposable database that already has migrations applied. It deletes every row in that database before each test.
 
 ```bash
 TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:55433/relevancelab_test?schema=public npm test
@@ -69,52 +74,66 @@ TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:55433/relevancelab_test?schema
 | GET | `/health` | Process health |
 | GET | `/openapi.json` | OpenAPI document |
 | POST | `/api/datasets` | Create a dataset |
-| GET | `/api/datasets/:id` | Dataset with queries, results, and judgements |
-| POST | `/api/datasets/:id/queries` | Add a query and its results |
-| POST | `/api/judgements` | Add relevance grades |
-| POST | `/api/evaluations` | Compute and store metrics |
-| GET | `/api/evaluations/:id` | Read a stored run |
+| GET | `/api/datasets/:id` | Dataset with queries, qrels, and ranking names |
+| POST | `/api/datasets/:id/queries` | Add a query |
+| POST | `/api/datasets/:id/rankings` | Create a named ranking |
+| PUT | `/api/queries/:queryId/judgements` | Replace the query qrels |
+| PUT | `/api/rankings/:id/queries/:queryId/hits` | Replace that query's ranked hits |
+| POST | `/api/evaluations` | Evaluate a ranking and store the run |
+| GET | `/api/evaluations/:id` | Read a stored run unchanged |
 
 Successful responses use `{ "success": true, "data": {}, "meta": {} }`. Failures use `{ "success": false, "error": { "code", "message" } }` with a non-200 status.
 
 ### Example
 
 ```bash
+# 1. Dataset and query
 curl -s -X POST http://127.0.0.1:3000/api/datasets \
   -H 'Content-Type: application/json' \
   -d '{"name":"sample"}'
 
 curl -s -X POST http://127.0.0.1:3000/api/datasets/DATASET_ID/queries \
   -H 'Content-Type: application/json' \
-  -d '{"queryText":"postgres indexing","results":[{"resultId":"doc-a","rank":1},{"resultId":"doc-b","rank":2}]}'
+  -d '{"queryText":"postgres indexing"}'
 
-curl -s -X POST http://127.0.0.1:3000/api/judgements \
+# 2. Qrels for that query
+curl -s -X PUT http://127.0.0.1:3000/api/queries/QUERY_ID/judgements \
   -H 'Content-Type: application/json' \
-  -d '{"judgements":[{"searchResultId":"RESULT_UUID","relevanceGrade":3,"reviewer":"ada"}]}'
+  -d '{"judgements":[{"documentId":"doc-a","relevanceGrade":3,"reviewer":"ada"},{"documentId":"doc-b","relevanceGrade":2,"reviewer":"ada"}]}'
 
+# 3. A named ranking and its hits
+curl -s -X POST http://127.0.0.1:3000/api/datasets/DATASET_ID/rankings \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"system-a"}'
+
+curl -s -X PUT http://127.0.0.1:3000/api/rankings/RANKING_ID/queries/QUERY_ID/hits \
+  -H 'Content-Type: application/json' \
+  -d '{"hits":[{"documentId":"doc-a","rank":1},{"documentId":"doc-b","rank":2}]}'
+
+# 4. Evaluate
 curl -s -X POST http://127.0.0.1:3000/api/evaluations \
   -H 'Content-Type: application/json' \
-  -d '{"datasetId":"DATASET_ID","k":10}'
+  -d '{"rankingId":"RANKING_ID","k":10}'
 ```
 
-Grades are integers from 0 to 3. `binaryThreshold` defaults to 2. Grades at or above the threshold count as relevant for precision, recall, and MRR. NDCG uses the raw grade. The exact formulas are in [docs/metrics.md](docs/metrics.md).
+Grades are integers from 0 to 3. `binaryThreshold` defaults to 2. Grades at or above the threshold count as relevant for precision, recall, and MRR. NDCG uses the raw grade. Hits are exactly `1..n` with no gaps. The exact formulas, version 1 versus version 2, and worked values are in [docs/metrics.md](docs/metrics.md).
 
 ## Decisions
 
 - Human labels are the only relevance signal. Mixing in a model score would make the numbers impossible to check by hand.
+- Qrels are query-level, not attached to a result row. That is what makes comparing two systems honest.
+- Version 2 recall and IDCG count relevant qrels that were never retrieved. A missing document cannot inflate a score.
 - Precision uses `k` as the denominator, including empty slots, which is the trec_eval convention. A system that returns two good results for K = 10 is not scored as precision 1.
-- Recall is null when the query has no relevant result, so those queries do not pull the average toward zero or toward one.
-- Unjudged results count as grade 0. Leaving them out of the denominator would reward missing labels.
-- Recall can only see results stored for the query. To penalise a miss, the caller includes that document in the result list at the rank the search system gave it, or at a rank outside K if it was not retrieved.
-- One judgement per result. A second POST is a 409. Replacing labels would make an old evaluation hard to explain.
-- Each run freezes `metricVersion`, `k`, and `binaryThreshold` in the stored JSON.
+- Recall is null when the query has no relevant qrel, so those queries do not pull the average toward zero or toward one.
+- Unjudged hits count as grade 0 and keep their precision slot. Leaving them out would reward missing labels.
+- One qrel per `(query, document)`. Replacing a grade updates that row; a duplicate document in one request is a 409.
+- Each run freezes `metricVersion`, `k`, `binaryThreshold`, and the hit and qrel snapshot in the stored JSON.
 
 ## Limitations
 
-- There is no authentication or multi-tenant separation.
-- There is no endpoint to edit or delete a judgement, query, or dataset.
-- The API does not import external qrels files. Labels are created through the judgement endpoint.
-- Recall is incomplete unless the caller submits the full known relevant set as results.
-- NDCG ties are broken only by the submitted order. Equal grades already share the same gain, so the tie break does not change NDCG.
+- There is no authentication, multi-tenancy, or rate limit.
+- There is no endpoint to delete a dataset, query, qrel, or ranking yet. Qrels and ranking hits can be replaced wholesale.
+- The API does not import external qrels files. Labels are entered through the judgement endpoint.
+- One grade per document cannot represent annotator disagreement. A second reviewer for the same pair replaces the grade through the PUT endpoint.
 - The Postgres integration test is skipped unless `TEST_DATABASE_URL` is set, and that URL must point at a database you can wipe.
 - The Dockerfile builds the image. Local development runs the API with Node and uses Compose only for Postgres.
