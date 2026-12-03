@@ -230,6 +230,63 @@ describe.skipIf(!databaseUrl)('postgres repository', () => {
     expect(seen).toEqual(expected);
   });
 
+  it('lists evaluation runs with deterministic keyset pagination', async () => {
+    const { request, datasetId } = await seedDatasetWithQuery();
+    const rankingId = await seedRanking(datasetId);
+    const otherRankingId = await seedRanking(datasetId, 'system-b');
+    const createdAt = new Date('2026-02-01T00:00:00.000Z');
+    const ids = ['1', '2', '3', '4', '5'].map(
+      (suffix) => `10000000-0000-4000-8000-00000000000${suffix}`,
+    );
+
+    for (const [index, id] of ids.entries()) {
+      await prisma.evaluationRun.create({
+        data: {
+          id,
+          rankingId,
+          k: 2,
+          binaryThreshold: 2,
+          metricVersion: 2,
+          createdAt,
+          metrics: {
+            metricVersion: 2,
+            k: 2,
+            binaryThreshold: 2,
+            unjudgedGrade: 0,
+            queryCount: index,
+            precisionAtK: null,
+            recallAtK: null,
+            mrr: null,
+            ndcgAtK: null,
+            queries: [],
+          },
+        },
+      });
+    }
+    await request(app)
+      .post('/api/evaluations')
+      .send({ rankingId: otherRankingId, k: 2 });
+
+    const expected = [...ids].reverse();
+    const seen: string[] = [];
+    let cursor: string | null = null;
+
+    do {
+      const response = await request(app)
+        .get(`/api/rankings/${rankingId}/evaluations`)
+        .query({ limit: 2, ...(cursor === null ? {} : { cursor }) });
+      expect(response.status).toBe(200);
+      const page = response.body.data as Array<{ id: string; rankingId: string }>;
+      for (const run of page) {
+        expect(run.rankingId).toBe(rankingId);
+      }
+      seen.push(...page.map((run) => run.id));
+      cursor = response.body.meta.nextCursor as string | null;
+    } while (cursor !== null);
+
+    expect(seen).toEqual(expected);
+  });
+
   it('enforces unique and check constraints in the database', async () => {
     const { datasetId, queryId } = await seedDatasetWithQuery();
     const rankingId = await seedRanking(datasetId);

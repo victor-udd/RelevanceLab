@@ -269,5 +269,10 @@ export type EvaluationRepository = {
     metricVersion: number;
     metrics: StoredMetricsReport;
   }): Promise<EvaluationRunRecord | null>;
+  listEvaluationRuns(input: {
+    rankingId: string;
+    limit: number;
+    after: CursorPosition | null;
+  }): Promise<PaginatedResult<EvaluationRunRecord> | null>;
   getEvaluationRun(id: string): Promise<EvaluationRunRecord | null>;
 };

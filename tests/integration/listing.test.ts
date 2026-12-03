@@ -17,6 +17,22 @@ type PageMeta = {
   nextCursor: string | null;
 };
 
+type RunSummary = {
+  id: string;
+  rankingId: string;
+  k: number;
+  binaryThreshold: number;
+  metricVersion: number;
+  createdAt: string;
+  metrics: {
+    queryCount: number;
+    precisionAtK: number | null;
+    recallAtK: number | null;
+    mrr: number | null;
+    ndcgAtK: number | null;
+  };
+};
+
 async function createDataset(app: Express, name: string): Promise<DatasetSummary> {
   const response = await request(app).post('/api/datasets').send({ name });
   expect(response.status).toBe(201);
@@ -24,6 +40,27 @@ async function createDataset(app: Express, name: string): Promise<DatasetSummary
 }
 
 function compareDatasets(left: DatasetSummary, right: DatasetSummary): number {
+  const time = Date.parse(right.createdAt) - Date.parse(left.createdAt);
+  if (time !== 0) return time;
+  if (left.id === right.id) return 0;
+  return left.id < right.id ? 1 : -1;
+}
+
+async function createRanking(app: Express, datasetId: string, name: string): Promise<string> {
+  const response = await request(app)
+    .post(`/api/datasets/${datasetId}/rankings`)
+    .send({ name });
+  expect(response.status).toBe(201);
+  return response.body.data.id as string;
+}
+
+async function createRun(app: Express, rankingId: string): Promise<RunSummary> {
+  const response = await request(app).post('/api/evaluations').send({ rankingId, k: 2 });
+  expect(response.status).toBe(201);
+  return response.body.data as RunSummary;
+}
+
+function compareRuns(left: RunSummary, right: RunSummary): number {
   const time = Date.parse(right.createdAt) - Date.parse(left.createdAt);
   if (time !== 0) return time;
   if (left.id === right.id) return 0;
@@ -116,6 +153,109 @@ describe('dataset listing', () => {
     const foreign = await request(app)
       .get('/api/datasets')
       .query({ cursor: forgeCursor('evaluation-runs') });
+    expect(foreign.status).toBe(400);
+    expect(foreign.body.error.details).toContainEqual(
+      expect.objectContaining({
+        path: 'query.cursor',
+        message: 'Cursor was issued by a different listing endpoint',
+      }),
+    );
+  });
+});
+
+describe('evaluation run listing', () => {
+  let app: Express;
+
+  beforeEach(() => {
+    app = createApp({ repository: createMemoryRepository() });
+  });
+
+  it('returns an empty page for a ranking without runs', async () => {
+    const dataset = await createDataset(app, 'empty');
+    const rankingId = await createRanking(app, dataset.id, 'system-a');
+
+    const response = await request(app).get(`/api/rankings/${rankingId}/evaluations`);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      success: true,
+      data: [],
+      meta: { limit: 20, hasMore: false, nextCursor: null },
+    });
+  });
+
+  it('returns 404 for an unknown ranking', async () => {
+    const response = await request(app).get(
+      '/api/rankings/00000000-0000-4000-8000-000000000001/evaluations',
+    );
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('pages newest first within one ranking without duplicates or gaps', async () => {
+    const dataset = await createDataset(app, 'runs');
+    const rankingId = await createRanking(app, dataset.id, 'system-a');
+    const otherRankingId = await createRanking(app, dataset.id, 'system-b');
+
+    const created: RunSummary[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      created.push(await createRun(app, rankingId));
+    }
+    await createRun(app, otherRankingId);
+
+    const expected = [...created].sort(compareRuns).map((run) => run.id);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pageCount = 0;
+
+    do {
+      const response = await request(app)
+        .get(`/api/rankings/${rankingId}/evaluations`)
+        .query({ limit: 2, ...(cursor === null ? {} : { cursor }) });
+      expect(response.status).toBe(200);
+
+      const page = response.body.data as RunSummary[];
+      const meta = response.body.meta as PageMeta;
+      for (const run of page) {
+        expect(run.rankingId).toBe(rankingId);
+        expect(Object.keys(run.metrics).sort()).toEqual([
+          'mrr',
+          'ndcgAtK',
+          'precisionAtK',
+          'queryCount',
+          'recallAtK',
+        ]);
+        expect(run.metrics.queryCount).toBe(0);
+        expect(run).not.toHaveProperty('metrics.queries');
+      }
+      seen.push(...page.map((run) => run.id));
+      pageCount += 1;
+      cursor = meta.nextCursor;
+    } while (cursor !== null);
+
+    expect(seen).toEqual(expected);
+    expect(new Set(seen).size).toBe(expected.length);
+    expect(pageCount).toBe(3);
+  });
+
+  it('rejects invalid ranking ids, limits, and cross-endpoint cursors', async () => {
+    const invalidId = await request(app).get('/api/rankings/not-a-uuid/evaluations');
+    expect(invalidId.status).toBe(400);
+    expect(invalidId.body.error.code).toBe('VALIDATION_ERROR');
+
+    const dataset = await createDataset(app, 'invalid');
+    const rankingId = await createRanking(app, dataset.id, 'system-a');
+
+    const invalidLimit = await request(app)
+      .get(`/api/rankings/${rankingId}/evaluations`)
+      .query({ limit: 0 });
+    expect(invalidLimit.status).toBe(400);
+    expect(invalidLimit.body.error.code).toBe('VALIDATION_ERROR');
+
+    const foreign = await request(app)
+      .get(`/api/rankings/${rankingId}/evaluations`)
+      .query({ cursor: forgeCursor('datasets') });
     expect(foreign.status).toBe(400);
     expect(foreign.body.error.details).toContainEqual(
       expect.objectContaining({

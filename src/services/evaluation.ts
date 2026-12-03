@@ -4,6 +4,7 @@ import type {
   DatasetRecord,
   EvaluationRepository,
   EvaluationRunRecord,
+  EvaluationRunSummary,
   JudgementRecord,
   NewJudgement,
   NewRankingHit,
@@ -23,6 +24,10 @@ export type EvaluationService = {
     limit: number;
     cursor?: CursorPosition;
   }): Promise<PaginatedResponse<DatasetRecord>>;
+  listRankingEvaluations(
+    rankingId: string,
+    input: { limit: number; cursor?: CursorPosition },
+  ): Promise<PaginatedResponse<EvaluationRunSummary>>;
   getDataset(id: string): Promise<DatasetDetails>;
   addQuery(datasetId: string, input: { queryText: string }): Promise<QueryRecord>;
   replaceJudgements(queryId: string, items: NewJudgement[]): Promise<JudgementRecord[]>;
@@ -49,6 +54,20 @@ export function createEvaluationService(repository: EvaluationRepository): Evalu
     async listDatasets({ limit, cursor }) {
       const page = await repository.listDatasets({ limit, after: cursor ?? null });
       return paginate(page, limit, 'datasets');
+    },
+
+    async listRankingEvaluations(rankingId, { limit, cursor }) {
+      const page = await repository.listEvaluationRuns({
+        rankingId,
+        limit,
+        after: cursor ?? null,
+      });
+      if (!page) throw new HttpError(404, 'NOT_FOUND', 'Ranking not found');
+      return paginate(
+        { items: page.items.map(toEvaluationRunSummary), hasMore: page.hasMore },
+        limit,
+        'evaluation-runs',
+      );
     },
 
     async getDataset(id) {
@@ -100,6 +119,24 @@ export function createEvaluationService(repository: EvaluationRepository): Evalu
       const run = await repository.getEvaluationRun(id);
       if (!run) throw new HttpError(404, 'NOT_FOUND', 'Evaluation not found');
       return run;
+    },
+  };
+}
+
+function toEvaluationRunSummary(run: EvaluationRunRecord): EvaluationRunSummary {
+  return {
+    id: run.id,
+    rankingId: run.rankingId,
+    k: run.k,
+    binaryThreshold: run.binaryThreshold,
+    metricVersion: run.metricVersion,
+    createdAt: run.createdAt,
+    metrics: {
+      queryCount: run.metrics.queryCount,
+      precisionAtK: run.metrics.precisionAtK,
+      recallAtK: run.metrics.recallAtK,
+      mrr: run.metrics.mrr,
+      ndcgAtK: run.metrics.ndcgAtK,
     },
   };
 }

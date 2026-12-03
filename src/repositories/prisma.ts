@@ -237,6 +237,37 @@ export function createPrismaRepository(prisma: PrismaClient): EvaluationReposito
       }
     },
 
+    async listEvaluationRuns({ rankingId, limit, after }) {
+      const ranking = await prisma.ranking.findUnique({
+        where: { id: rankingId },
+        select: { id: true },
+      });
+      if (!ranking) return null;
+
+      const rows = await prisma.evaluationRun.findMany({
+        where: {
+          rankingId,
+          ...(after
+            ? {
+                OR: [
+                  { createdAt: { lt: after.createdAt } },
+                  { createdAt: after.createdAt, id: { lt: after.id } },
+                ],
+              }
+            : {}),
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+      });
+      return {
+        items: rows.slice(0, limit).map((run) => ({
+          ...run,
+          metrics: run.metrics as StoredMetricsReport,
+        })),
+        hasMore: rows.length > limit,
+      };
+    },
+
     async getEvaluationRun(id) {
       const run = await prisma.evaluationRun.findUnique({ where: { id } });
       if (!run) return null;

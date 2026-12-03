@@ -214,6 +214,18 @@ export function createMemoryRepository(): EvaluationRepository {
       return run;
     },
 
+    async listEvaluationRuns({ rankingId, limit, after }) {
+      if (!rankings.has(rankingId)) return null;
+      const rows = [...runs.values()]
+        .filter((run) => run.rankingId === rankingId)
+        .filter((run) => !after || compareCursorPositions(run, after) < 0)
+        .sort((left, right) => -compareCursorPositions(left, right));
+      return {
+        items: rows.slice(0, limit),
+        hasMore: rows.length > limit,
+      };
+    },
+
     async getEvaluationRun(id) {
       return runs.get(id) ?? null;
     },

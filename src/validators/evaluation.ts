@@ -28,6 +28,16 @@ export const listDatasetsSchema = z.object({
   }),
 });
 
+export const listRankingEvaluationsSchema = z.object({
+  params: z.object({
+    id: z.uuid(),
+  }),
+  query: z.object({
+    limit: paginationLimitSchema,
+    cursor: cursorSchema('evaluation-runs').optional(),
+  }),
+});
+
 export const datasetIdSchema = z.object({
   params: z.object({
     id: z.uuid(),
@@ -87,6 +97,12 @@ export const evaluationIdSchema = z.object({
 
 export type CreateDatasetBody = z.infer<typeof createDatasetSchema>['body'];
 export type ListDatasetsQuery = z.infer<typeof listDatasetsSchema>['query'];
+export type ListRankingEvaluationsParams = z.infer<
+  typeof listRankingEvaluationsSchema
+>['params'];
+export type ListRankingEvaluationsQuery = z.infer<
+  typeof listRankingEvaluationsSchema
+>['query'];
 export type DatasetIdParams = z.infer<typeof datasetIdSchema>['params'];
 export type AddQueryBody = z.infer<typeof addQuerySchema>['body'];
 export type AddQueryParams = z.infer<typeof addQuerySchema>['params'];
