@@ -14,6 +14,27 @@ export function createPrismaRepository(prisma: PrismaClient): EvaluationReposito
       });
     },
 
+    async listDatasets({ limit, after }) {
+      const rows = await prisma.dataset.findMany({
+        ...(after
+          ? {
+              where: {
+                OR: [
+                  { createdAt: { lt: after.createdAt } },
+                  { createdAt: after.createdAt, id: { lt: after.id } },
+                ],
+              },
+            }
+          : {}),
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+      });
+      return {
+        items: rows.slice(0, limit),
+        hasMore: rows.length > limit,
+      };
+    },
+
     async getDataset(id) {
       const dataset = await prisma.dataset.findUnique({
         where: { id },

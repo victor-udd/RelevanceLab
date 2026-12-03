@@ -28,6 +28,27 @@ export type RankingRecord = {
   createdAt: Date;
 };
 
+export type CursorPosition = {
+  createdAt: Date;
+  id: string;
+};
+
+export type PaginatedResult<T> = {
+  items: T[];
+  hasMore: boolean;
+};
+
+export type PaginationMeta = {
+  limit: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+};
+
+export type PaginatedResponse<T> = {
+  items: T[];
+  meta: PaginationMeta;
+};
+
 export type RankingHitRecord = {
   id: string;
   rankingId: string;
@@ -126,6 +147,72 @@ export type EvaluationRunRecord = {
   createdAt: Date;
 };
 
+export type EvaluationRunAggregates = {
+  queryCount: number;
+  precisionAtK: number | null;
+  recallAtK: number | null;
+  mrr: number | null;
+  ndcgAtK: number | null;
+};
+
+export type EvaluationRunSummary = {
+  id: string;
+  rankingId: string;
+  k: number;
+  binaryThreshold: number;
+  metricVersion: number;
+  createdAt: Date;
+  metrics: EvaluationRunAggregates;
+};
+
+export type ComparableEvaluationRun = EvaluationRunRecord & {
+  datasetId: string;
+};
+
+export type ComparedMetric = {
+  baseline: number | null;
+  candidate: number | null;
+  delta: number | null;
+};
+
+export type QueryComparisonMetrics = {
+  precisionAtK: ComparedMetric;
+  recallAtK: ComparedMetric;
+  reciprocalRank: ComparedMetric;
+  ndcgAtK: ComparedMetric;
+};
+
+export type QueryComparison = {
+  queryId: string;
+  queryText: string;
+  metrics: QueryComparisonMetrics;
+};
+
+export type ComparisonMetrics = {
+  precisionAtK: ComparedMetric;
+  recallAtK: ComparedMetric;
+  mrr: ComparedMetric;
+  ndcgAtK: ComparedMetric;
+};
+
+export type RunComparisonSide = {
+  id: string;
+  rankingId: string;
+  datasetId: string;
+  k: number;
+  binaryThreshold: number;
+  metricVersion: number;
+  createdAt: Date;
+  queryCount: number;
+};
+
+export type EvaluationComparison = {
+  baseline: RunComparisonSide;
+  candidate: RunComparisonSide;
+  metrics: ComparisonMetrics;
+  queries: QueryComparison[];
+};
+
 export type NewJudgement = {
   documentId: string;
   relevanceGrade: number;
@@ -161,6 +248,10 @@ export type EvaluationSnapshot = {
 
 export type EvaluationRepository = {
   createDataset(input: { name: string; description?: string }): Promise<DatasetRecord>;
+  listDatasets(input: {
+    limit: number;
+    after: CursorPosition | null;
+  }): Promise<PaginatedResult<DatasetRecord>>;
   getDataset(id: string): Promise<DatasetDetails | null>;
   addQuery(input: { datasetId: string; queryText: string }): Promise<QueryRecord | null>;
   replaceJudgements(queryId: string, items: NewJudgement[]): Promise<JudgementRecord[]>;

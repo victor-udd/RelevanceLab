@@ -202,6 +202,34 @@ describe.skipIf(!databaseUrl)('postgres repository', () => {
     ]);
   });
 
+  it('lists datasets with deterministic keyset pagination', async () => {
+    const request = (await import('supertest')).default;
+    const createdAt = new Date('2026-01-01T00:00:00.000Z');
+    const ids = ['1', '2', '3', '4', '5'].map(
+      (suffix) => `00000000-0000-4000-8000-00000000000${suffix}`,
+    );
+    for (const [index, id] of ids.entries()) {
+      await prisma.dataset.create({
+        data: { id, name: `page-${index + 1}`, createdAt },
+      });
+    }
+
+    const expected = [...ids].reverse();
+    const seen: string[] = [];
+    let cursor: string | null = null;
+
+    do {
+      const response = await request(app)
+        .get('/api/datasets')
+        .query({ limit: 2, ...(cursor === null ? {} : { cursor }) });
+      expect(response.status).toBe(200);
+      seen.push(...(response.body.data as Array<{ id: string }>).map((dataset) => dataset.id));
+      cursor = response.body.meta.nextCursor as string | null;
+    } while (cursor !== null);
+
+    expect(seen).toEqual(expected);
+  });
+
   it('enforces unique and check constraints in the database', async () => {
     const { datasetId, queryId } = await seedDatasetWithQuery();
     const rankingId = await seedRanking(datasetId);

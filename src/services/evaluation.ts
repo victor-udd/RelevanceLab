@@ -1,4 +1,5 @@
 import type {
+  CursorPosition,
   DatasetDetails,
   DatasetRecord,
   EvaluationRepository,
@@ -6,15 +7,22 @@ import type {
   JudgementRecord,
   NewJudgement,
   NewRankingHit,
+  PaginatedResponse,
+  PaginatedResult,
   QueryRecord,
   RankingHitRecord,
   RankingRecord,
 } from '../domain/records.js';
 import { HttpError } from '../errors/http-error.js';
 import { evaluateRankingDataset } from '../metrics/ranking.js';
+import { encodeCursor, type CursorResource } from '../pagination/cursor.js';
 
 export type EvaluationService = {
   createDataset(input: { name: string; description?: string }): Promise<DatasetRecord>;
+  listDatasets(input: {
+    limit: number;
+    cursor?: CursorPosition;
+  }): Promise<PaginatedResponse<DatasetRecord>>;
   getDataset(id: string): Promise<DatasetDetails>;
   addQuery(datasetId: string, input: { queryText: string }): Promise<QueryRecord>;
   replaceJudgements(queryId: string, items: NewJudgement[]): Promise<JudgementRecord[]>;
@@ -36,6 +44,11 @@ export function createEvaluationService(repository: EvaluationRepository): Evalu
   return {
     async createDataset(input) {
       return repository.createDataset(input);
+    },
+
+    async listDatasets({ limit, cursor }) {
+      const page = await repository.listDatasets({ limit, after: cursor ?? null });
+      return paginate(page, limit, 'datasets');
     },
 
     async getDataset(id) {
@@ -87,6 +100,23 @@ export function createEvaluationService(repository: EvaluationRepository): Evalu
       const run = await repository.getEvaluationRun(id);
       if (!run) throw new HttpError(404, 'NOT_FOUND', 'Evaluation not found');
       return run;
+    },
+  };
+}
+
+function paginate<T extends { id: string; createdAt: Date }>(
+  page: PaginatedResult<T>,
+  limit: number,
+  resource: CursorResource,
+): PaginatedResponse<T> {
+  const last = page.items[page.items.length - 1];
+  return {
+    items: page.items,
+    meta: {
+      limit,
+      hasMore: page.hasMore,
+      nextCursor:
+        page.hasMore && last ? encodeCursor(resource, { createdAt: last.createdAt, id: last.id }) : null,
     },
   };
 }

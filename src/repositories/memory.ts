@@ -11,6 +11,7 @@ import type {
   StoredMetricsReport,
 } from '../domain/records.js';
 import { HttpError } from '../errors/http-error.js';
+import { compareCursorPositions } from '../pagination/cursor.js';
 
 const KEY_SEPARATOR = '\u0000';
 
@@ -52,6 +53,16 @@ export function createMemoryRepository(): EvaluationRepository {
       };
       datasets.set(dataset.id, dataset);
       return dataset;
+    },
+
+    async listDatasets({ limit, after }) {
+      const rows = [...datasets.values()]
+        .filter((dataset) => !after || compareCursorPositions(dataset, after) < 0)
+        .sort((left, right) => -compareCursorPositions(left, right));
+      return {
+        items: rows.slice(0, limit),
+        hasMore: rows.length > limit,
+      };
     },
 
     async getDataset(id) {

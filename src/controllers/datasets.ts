@@ -8,6 +8,7 @@ import type {
   CreateRankingBody,
   CreateRankingParams,
   DatasetIdParams,
+  ListDatasetsQuery,
 } from '../validators/evaluation.js';
 
 type Validated<TBody, TParams extends Record<string, string> = Record<string, string>> = {
@@ -21,6 +22,12 @@ export function createDatasetController(service: EvaluationService) {
       const { body } = readValidated<Validated<CreateDatasetBody>>(req);
       const dataset = await service.createDataset(body);
       res.status(201).json({ success: true, data: dataset, meta: {} });
+    },
+
+    async list(req: Request, res: Response) {
+      const { query } = readValidated<{ query: ListDatasetsQuery }>(req);
+      const page = await service.listDatasets(query);
+      res.status(200).json({ success: true, data: page.items, meta: page.meta });
     },
 
     async get(req: Request, res: Response) {

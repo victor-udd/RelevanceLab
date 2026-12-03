@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { cursorSchema } from '../pagination/cursor.js';
+
+const paginationLimitSchema = z.coerce.number().int().min(1).max(50).default(20);
 
 const judgementSchema = z.object({
   documentId: z.string().trim().min(1).max(200),
@@ -15,6 +18,13 @@ export const createDatasetSchema = z.object({
   body: z.object({
     name: z.string().trim().min(1).max(200),
     description: z.string().trim().min(1).max(2000).optional(),
+  }),
+});
+
+export const listDatasetsSchema = z.object({
+  query: z.object({
+    limit: paginationLimitSchema,
+    cursor: cursorSchema('datasets').optional(),
   }),
 });
 
@@ -76,6 +86,7 @@ export const evaluationIdSchema = z.object({
 });
 
 export type CreateDatasetBody = z.infer<typeof createDatasetSchema>['body'];
+export type ListDatasetsQuery = z.infer<typeof listDatasetsSchema>['query'];
 export type DatasetIdParams = z.infer<typeof datasetIdSchema>['params'];
 export type AddQueryBody = z.infer<typeof addQuerySchema>['body'];
 export type AddQueryParams = z.infer<typeof addQuerySchema>['params'];
