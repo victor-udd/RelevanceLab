@@ -1,7 +1,14 @@
 import type { Request, Response } from 'express';
 import { readValidated } from '../middleware/validate.js';
 import type { EvaluationService } from '../services/evaluation.js';
-import type { AddQueryBody, AddQueryParams, CreateDatasetBody, DatasetIdParams } from '../validators/evaluation.js';
+import type {
+  AddQueryBody,
+  AddQueryParams,
+  CreateDatasetBody,
+  CreateRankingBody,
+  CreateRankingParams,
+  DatasetIdParams,
+} from '../validators/evaluation.js';
 
 type Validated<TBody, TParams extends Record<string, string> = Record<string, string>> = {
   body: TBody;
@@ -26,6 +33,14 @@ export function createDatasetController(service: EvaluationService) {
       const { body, params } = readValidated<Validated<AddQueryBody, AddQueryParams>>(req);
       const query = await service.addQuery(params.id, body);
       res.status(201).json({ success: true, data: query, meta: {} });
+    },
+
+    async createRanking(req: Request, res: Response) {
+      const { body, params } = readValidated<
+        Validated<CreateRankingBody, CreateRankingParams>
+      >(req);
+      const ranking = await service.createRanking(params.id, body);
+      res.status(201).json({ success: true, data: ranking, meta: {} });
     },
   };
 }

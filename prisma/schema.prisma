@@ -7,64 +7,84 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// A named collection of queries, candidate results, and judgements.
+/// A named collection of queries, qrels, and ranked lists.
 model Dataset {
-  id          String          @id @default(uuid()) @db.Uuid
+  id          String    @id @default(uuid()) @db.Uuid
   name        String
   description String?
-  createdAt   DateTime        @default(now())
+  createdAt   DateTime  @default(now())
   queries     Query[]
-  runs        EvaluationRun[]
+  rankings    Ranking[]
 }
 
 model Query {
-  id        String         @id @default(uuid()) @db.Uuid
-  datasetId String         @db.Uuid
-  queryText String
-  createdAt DateTime       @default(now())
-  dataset   Dataset        @relation(fields: [datasetId], references: [id], onDelete: Cascade)
-  results   SearchResult[]
+  id          String       @id @default(uuid()) @db.Uuid
+  datasetId   String       @db.Uuid
+  queryText   String
+  createdAt   DateTime     @default(now())
+  dataset     Dataset      @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  judgements  Judgement[]
+  rankingHits RankingHit[]
 
   @@index([datasetId, createdAt])
 }
 
-/// One candidate returned for a query. `rank` is the 1-based ordering key.
-model SearchResult {
-  id        String      @id @default(uuid()) @db.Uuid
-  queryId   String      @db.Uuid
-  resultId  String
-  rank      Int
-  title     String?
-  url       String?
-  snippet   String?
-  query     Query       @relation(fields: [queryId], references: [id], onDelete: Cascade)
-  judgement Judgement?
+/// Human relevance label for a (query, document) pair. Independent of any
+/// ranked list, so several systems can be scored against the same qrels.
+model Judgement {
+  id             String   @id @default(uuid()) @db.Uuid
+  queryId        String   @db.Uuid
+  documentId     String
+  relevanceGrade Int
+  reviewer       String
+  createdAt      DateTime @default(now())
+  query          Query    @relation(fields: [queryId], references: [id], onDelete: Cascade)
 
-  @@unique([queryId, rank])
-  @@unique([queryId, resultId])
+  @@unique([queryId, documentId])
   @@index([queryId])
 }
 
-/// Human relevance label. One judgement per search result; duplicates are rejected.
-model Judgement {
-  id             String       @id @default(uuid()) @db.Uuid
-  searchResultId String       @unique @db.Uuid
-  relevanceGrade Int
-  reviewer       String
-  createdAt      DateTime     @default(now())
-  searchResult   SearchResult @relation(fields: [searchResultId], references: [id], onDelete: Cascade)
+/// One named ranked list submitted by a system under test. Several rankings may
+/// exist for the same dataset, and each is scored against the same qrels.
+model Ranking {
+  id        String         @id @default(uuid()) @db.Uuid
+  datasetId String         @db.Uuid
+  name      String
+  createdAt DateTime       @default(now())
+  dataset   Dataset        @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  hits      RankingHit[]
+  runs      EvaluationRun[]
+
+  @@unique([datasetId, name])
+  @@index([datasetId, createdAt])
 }
 
-/// A stored metric run. `metrics` includes the formula version and parameters
-/// so later code changes cannot silently redefine an old result.
+/// One document in a ranking for one query. Ranks are 1..n with no gaps; the
+/// application enforces contiguity and the database enforces uniqueness.
+model RankingHit {
+  id         String  @id @default(uuid()) @db.Uuid
+  rankingId  String  @db.Uuid
+  queryId    String  @db.Uuid
+  documentId String
+  rank       Int
+  ranking    Ranking @relation(fields: [rankingId], references: [id], onDelete: Cascade)
+  query      Query   @relation(fields: [queryId], references: [id], onDelete: Cascade)
+
+  @@unique([rankingId, queryId, documentId])
+  @@unique([rankingId, queryId, rank])
+}
+
+/// An immutable metric run. `metrics` carries the qrel and hit snapshot used at
+/// evaluation time, so later edits cannot change an old run.
 model EvaluationRun {
   id              String   @id @default(uuid()) @db.Uuid
-  datasetId       String   @db.Uuid
+  rankingId       String   @db.Uuid
   k               Int
   binaryThreshold Int
+  metricVersion   Int
   metrics         Json
   createdAt       DateTime @default(now())
-  dataset         Dataset  @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  ranking         Ranking  @relation(fields: [rankingId], references: [id], onDelete: Cascade)
 
-  @@index([datasetId, createdAt])
+  @@index([rankingId, createdAt])
 }

@@ -1,20 +1,10 @@
 export type JudgementRecord = {
   id: string;
-  searchResultId: string;
+  queryId: string;
+  documentId: string;
   relevanceGrade: number;
   reviewer: string;
   createdAt: Date;
-};
-
-export type SearchResultRecord = {
-  id: string;
-  queryId: string;
-  resultId: string;
-  rank: number;
-  title: string | null;
-  url: string | null;
-  snippet: string | null;
-  judgement: JudgementRecord | null;
 };
 
 export type QueryRecord = {
@@ -22,7 +12,6 @@ export type QueryRecord = {
   datasetId: string;
   queryText: string;
   createdAt: Date;
-  results: SearchResultRecord[];
 };
 
 export type DatasetRecord = {
@@ -32,8 +21,29 @@ export type DatasetRecord = {
   createdAt: Date;
 };
 
+export type RankingRecord = {
+  id: string;
+  datasetId: string;
+  name: string;
+  createdAt: Date;
+};
+
+export type RankingHitRecord = {
+  id: string;
+  rankingId: string;
+  queryId: string;
+  documentId: string;
+  rank: number;
+};
+
+export type QueryDetails = QueryRecord & {
+  qrels: JudgementRecord[];
+  qrelCount: number;
+};
+
 export type DatasetDetails = DatasetRecord & {
-  queries: QueryRecord[];
+  queries: QueryDetails[];
+  rankings: RankingRecord[];
 };
 
 export type QueryMetrics = {
@@ -61,43 +71,112 @@ export type MetricsReport = {
   queries: QueryMetrics[];
 };
 
-export type EvaluationRunRecord = {
-  id: string;
-  datasetId: string;
+export type HitSnapshot = {
+  documentId: string;
+  rank: number;
+  relevanceGrade: number | null;
+  judged: boolean;
+};
+
+export type QrelSnapshot = {
+  documentId: string;
+  relevanceGrade: number;
+};
+
+export type QueryMetricsV2 = {
+  queryId: string;
+  queryText: string;
+  resultCount: number;
+  judgedResultCount: number;
+  unjudgedResultCount: number;
+  qrelCount: number;
+  relevantQrelCount: number;
+  relevantCount: number;
+  precisionAtK: number;
+  recallAtK: number | null;
+  reciprocalRank: number;
+  ndcgAtK: number;
+  hits: HitSnapshot[];
+  missingQrels: QrelSnapshot[];
+  missingRelevantDocumentIds: string[];
+};
+
+export type MetricsReportV2 = {
+  metricVersion: 2;
   k: number;
   binaryThreshold: number;
-  metrics: MetricsReport;
+  unjudgedGrade: 0;
+  queryCount: number;
+  precisionAtK: number | null;
+  recallAtK: number | null;
+  mrr: number | null;
+  ndcgAtK: number | null;
+  queries: QueryMetricsV2[];
+};
+
+export type StoredMetricsReport = MetricsReport | MetricsReportV2;
+
+export type EvaluationRunRecord = {
+  id: string;
+  rankingId: string;
+  k: number;
+  binaryThreshold: number;
+  metricVersion: number;
+  metrics: StoredMetricsReport;
   createdAt: Date;
 };
 
-export type NewResult = {
-  resultId: string;
-  rank: number;
-  title?: string;
-  url?: string;
-  snippet?: string;
-};
-
 export type NewJudgement = {
-  searchResultId: string;
+  documentId: string;
   relevanceGrade: number;
   reviewer: string;
+};
+
+export type NewRankingHit = {
+  documentId: string;
+  rank: number;
+};
+
+export type SnapshotHit = {
+  documentId: string;
+  rank: number;
+};
+
+export type SnapshotQrel = {
+  documentId: string;
+  relevanceGrade: number;
+};
+
+export type EvaluationSnapshotQuery = {
+  id: string;
+  queryText: string;
+  hits: SnapshotHit[];
+  qrels: SnapshotQrel[];
+};
+
+export type EvaluationSnapshot = {
+  ranking: RankingRecord;
+  queries: EvaluationSnapshotQuery[];
 };
 
 export type EvaluationRepository = {
   createDataset(input: { name: string; description?: string }): Promise<DatasetRecord>;
   getDataset(id: string): Promise<DatasetDetails | null>;
-  addQuery(input: {
-    datasetId: string;
-    queryText: string;
-    results: NewResult[];
-  }): Promise<QueryRecord | null>;
-  addJudgements(items: NewJudgement[]): Promise<JudgementRecord[]>;
+  addQuery(input: { datasetId: string; queryText: string }): Promise<QueryRecord | null>;
+  replaceJudgements(queryId: string, items: NewJudgement[]): Promise<JudgementRecord[]>;
+  createRanking(input: { datasetId: string; name: string }): Promise<RankingRecord | null>;
+  replaceRankingHits(input: {
+    rankingId: string;
+    queryId: string;
+    hits: NewRankingHit[];
+  }): Promise<RankingHitRecord[]>;
+  loadEvaluationSnapshot(rankingId: string): Promise<EvaluationSnapshot | null>;
   createEvaluationRun(input: {
-    datasetId: string;
+    rankingId: string;
     k: number;
     binaryThreshold: number;
-    metrics: MetricsReport;
+    metricVersion: number;
+    metrics: StoredMetricsReport;
   }): Promise<EvaluationRunRecord | null>;
   getEvaluationRun(id: string): Promise<EvaluationRunRecord | null>;
 };

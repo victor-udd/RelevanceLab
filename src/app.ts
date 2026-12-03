@@ -5,6 +5,7 @@ import type { EvaluationRepository } from './domain/records.js';
 import { createDatasetController } from './controllers/datasets.js';
 import { createEvaluationController } from './controllers/evaluations.js';
 import { createJudgementController } from './controllers/judgements.js';
+import { createRankingController } from './controllers/rankings.js';
 import { errorHandler, notFound } from './middleware/error.js';
 import { requestId } from './middleware/request-id.js';
 import { requestLogger } from './middleware/request-logger.js';
@@ -13,6 +14,7 @@ import { createEvaluationRouter } from './routes/evaluations.js';
 import { healthRouter } from './routes/health.js';
 import { createJudgementRouter } from './routes/judgements.js';
 import { openApiRouter } from './routes/openapi.js';
+import { createRankingRouter } from './routes/rankings.js';
 import { createEvaluationService } from './services/evaluation.js';
 
 export function createApp({ repository }: { repository: EvaluationRepository }) {
@@ -29,7 +31,8 @@ export function createApp({ repository }: { repository: EvaluationRepository }) 
   app.use('/health', healthRouter);
   app.use('/openapi.json', openApiRouter);
   app.use('/api/datasets', createDatasetRouter(createDatasetController(service)));
-  app.use('/api/judgements', createJudgementRouter(createJudgementController(service)));
+  app.use('/api/queries', createJudgementRouter(createJudgementController(service)));
+  app.use('/api/rankings', createRankingRouter(createRankingController(service)));
   app.use('/api/evaluations', createEvaluationRouter(createEvaluationController(service)));
 
   app.use(notFound);

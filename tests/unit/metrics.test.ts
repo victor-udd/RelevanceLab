@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateDataset, evaluateQuery, type ScoredResult } from '../../src/metrics/ranking.js';
+import {
+  evaluateDataset,
+  evaluateQuery,
+  evaluateRankingDataset,
+  evaluateRankingQuery,
+  METRIC_VERSION_V1,
+  METRIC_VERSION_V2,
+  type RankingQueryInput,
+  type ScoredResult,
+} from '../../src/metrics/ranking.js';
 
 const K = 3;
 const THRESHOLD = 2;
@@ -218,3 +227,395 @@ describe('evaluateDataset', () => {
     });
   });
 });
+
+const V2_K = 3;
+const V2_THRESHOLD = 2;
+
+function v2Query(overrides: Partial<RankingQueryInput> = {}): RankingQueryInput {
+  return {
+    id: 'q1',
+    queryText: 'query',
+    hits: [],
+    qrels: [],
+    ...overrides,
+  };
+}
+
+function scoreV2(
+  overrides: Partial<RankingQueryInput> = {},
+  options: { k: number; binaryThreshold: number } = {
+    k: V2_K,
+    binaryThreshold: V2_THRESHOLD,
+  },
+) {
+  return evaluateRankingQuery(v2Query(overrides), options);
+}
+
+describe('evaluateRankingQuery (metric version 2)', () => {
+  it('uses version 2 for new runs', () => {
+    expect(METRIC_VERSION_V1).toBe(1);
+    expect(METRIC_VERSION_V2).toBe(2);
+    const metrics = evaluateRankingDataset([v2Query()], {
+      k: V2_K,
+      binaryThreshold: V2_THRESHOLD,
+    });
+    expect(metrics.metricVersion).toBe(2);
+  });
+
+  it('scores an ideal retrieved list with no missing qrels as NDCG 1', () => {
+    const metrics = scoreV2({
+      hits: [
+        { documentId: 'a', rank: 1 },
+        { documentId: 'b', rank: 2 },
+        { documentId: 'c', rank: 3 },
+      ],
+      qrels: [
+        { documentId: 'a', relevanceGrade: 3 },
+        { documentId: 'b', relevanceGrade: 2 },
+        { documentId: 'c', relevanceGrade: 0 },
+      ],
+    });
+
+    expect(metrics).toMatchObject({
+      resultCount: 3,
+      judgedResultCount: 3,
+      unjudgedResultCount: 0,
+      qrelCount: 3,
+      relevantQrelCount: 2,
+      relevantCount: 2,
+      precisionAtK: 2 / 3,
+      recallAtK: 1,
+      reciprocalRank: 1,
+      ndcgAtK: 1,
+      missingQrels: [],
+      missingRelevantDocumentIds: [],
+    });
+    expect(metrics.hits).toEqual([
+      { documentId: 'a', rank: 1, relevanceGrade: 3, judged: true },
+      { documentId: 'b', rank: 2, relevanceGrade: 2, judged: true },
+      { documentId: 'c', rank: 3, relevanceGrade: 0, judged: true },
+    ]);
+  });
+
+  it('penalises a relevant qrel that was never retrieved', () => {
+    const metrics = scoreV2({
+      hits: [
+        { documentId: 'a', rank: 1 },
+        { documentId: 'b', rank: 2 },
+      ],
+      qrels: [
+        { documentId: 'a', relevanceGrade: 3 },
+        { documentId: 'b', relevanceGrade: 2 },
+        { documentId: 'c', relevanceGrade: 3 },
+      ],
+    });
+
+    expect(metrics.precisionAtK).toBe(2 / 3);
+    expect(metrics.recallAtK).toBe(2 / 3);
+    expect(metrics.relevantQrelCount).toBe(3);
+    // DCG([3,2]) / IDCG([3,3,2]) includes the unretrieved grade-3 document.
+    expect(metrics.ndcgAtK).toBeCloseTo(0.688482449852666, 12);
+    expect(metrics.missingQrels).toEqual([{ documentId: 'c', relevanceGrade: 3 }]);
+    expect(metrics.missingRelevantDocumentIds).toEqual(['c']);
+  });
+
+  it('keeps a short ranking penalty in precision while recall uses qrels', () => {
+    const metrics = scoreV2(
+      {
+        hits: [
+          { documentId: 'a', rank: 1 },
+          { documentId: 'b', rank: 2 },
+        ],
+        qrels: [
+          { documentId: 'a', relevanceGrade: 3 },
+          { documentId: 'b', relevanceGrade: 2 },
+          { documentId: 'c', relevanceGrade: 3 },
+        ],
+      },
+      { k: 5, binaryThreshold: V2_THRESHOLD },
+    );
+
+    expect(metrics.precisionAtK).toBe(2 / 5);
+    expect(metrics.recallAtK).toBe(2 / 3);
+    expect(metrics.ndcgAtK).toBeCloseTo(0.688482449852666, 12);
+  });
+
+  it('returns recall 0 for an empty list when relevant qrels exist', () => {
+    const metrics = scoreV2({
+      hits: [],
+      qrels: [
+        { documentId: 'a', relevanceGrade: 2 },
+        { documentId: 'b', relevanceGrade: 3 },
+      ],
+    });
+
+    expect(metrics).toMatchObject({
+      resultCount: 0,
+      judgedResultCount: 0,
+      precisionAtK: 0,
+      recallAtK: 0,
+      reciprocalRank: 0,
+      ndcgAtK: 0,
+      missingRelevantDocumentIds: ['a', 'b'],
+    });
+    expect(metrics.missingQrels).toEqual([
+      { documentId: 'a', relevanceGrade: 2 },
+      { documentId: 'b', relevanceGrade: 3 },
+    ]);
+  });
+
+  it('returns null recall when a query has no qrels', () => {
+    const metrics = scoreV2({
+      hits: [
+        { documentId: 'a', rank: 1 },
+        { documentId: 'b', rank: 2 },
+      ],
+      qrels: [],
+    });
+
+    expect(metrics).toMatchObject({
+      resultCount: 2,
+      judgedResultCount: 0,
+      unjudgedResultCount: 2,
+      qrelCount: 0,
+      relevantQrelCount: 0,
+      precisionAtK: 0,
+      recallAtK: null,
+      reciprocalRank: 0,
+      ndcgAtK: 0,
+    });
+    expect(metrics.hits[0]).toEqual({
+      documentId: 'a',
+      rank: 1,
+      relevanceGrade: null,
+      judged: false,
+    });
+  });
+
+  it('scores unjudged hits as grade 0 and keeps them in a precision slot', () => {
+    const metrics = scoreV2(
+      {
+        hits: [
+          { documentId: 'a', rank: 1 },
+          { documentId: 'b', rank: 2 },
+        ],
+        qrels: [{ documentId: 'a', relevanceGrade: 2 }],
+      },
+      { k: 2, binaryThreshold: V2_THRESHOLD },
+    );
+
+    expect(metrics).toMatchObject({
+      judgedResultCount: 1,
+      unjudgedResultCount: 1,
+      precisionAtK: 1 / 2,
+      recallAtK: 1,
+      reciprocalRank: 1,
+      ndcgAtK: 1,
+    });
+    expect(metrics.hits[1]).toEqual({
+      documentId: 'b',
+      rank: 2,
+      relevanceGrade: null,
+      judged: false,
+    });
+  });
+
+  it('uses all qrels, including unretrieved ones, for the ideal NDCG order', () => {
+    const metrics = scoreV2({
+      hits: [
+        { documentId: 'c', rank: 1 },
+        { documentId: 'b', rank: 2 },
+        { documentId: 'a', rank: 3 },
+      ],
+      qrels: [
+        { documentId: 'a', relevanceGrade: 3 },
+        { documentId: 'b', relevanceGrade: 2 },
+        { documentId: 'c', relevanceGrade: 1 },
+      ],
+    });
+
+    expect(metrics.precisionAtK).toBe(2 / 3);
+    expect(metrics.recallAtK).toBe(1);
+    expect(metrics.reciprocalRank).toBe(1 / 2);
+    // DCG([1,2,3]) / IDCG([3,2,1])
+    expect(metrics.ndcgAtK).toBeCloseTo(0.6806060567602009, 12);
+  });
+
+  it('makes explicit zero grades relevant at threshold 0 without breaking recall', () => {
+    const metrics = scoreV2(
+      {
+        hits: [
+          { documentId: 'a', rank: 1 },
+          { documentId: 'b', rank: 2 },
+        ],
+        qrels: [{ documentId: 'a', relevanceGrade: 0 }],
+      },
+      { k: 2, binaryThreshold: 0 },
+    );
+
+    // Both hits score grade 0 for precision, but only the judged document is
+    // part of the recall denominator.
+    expect(metrics.precisionAtK).toBe(1);
+    expect(metrics.recallAtK).toBe(1);
+    expect(metrics.reciprocalRank).toBe(1);
+    expect(metrics.ndcgAtK).toBe(0);
+  });
+
+  it('macro-averages defined recalls and keeps empty datasets null', () => {
+    const metrics = evaluateRankingDataset(
+      [
+        {
+          id: 'ideal',
+          queryText: 'ideal',
+          hits: [
+            { documentId: 'a', rank: 1 },
+            { documentId: 'b', rank: 2 },
+          ],
+          qrels: [
+            { documentId: 'a', relevanceGrade: 3 },
+            { documentId: 'b', relevanceGrade: 2 },
+          ],
+        },
+        {
+          id: 'missing',
+          queryText: 'missing',
+          hits: [{ documentId: 'a', rank: 1 }],
+          qrels: [
+            { documentId: 'a', relevanceGrade: 3 },
+            { documentId: 'b', relevanceGrade: 2 },
+          ],
+        },
+        {
+          id: 'unjudged',
+          queryText: 'unjudged',
+          hits: [{ documentId: 'a', rank: 1 }],
+          qrels: [],
+        },
+      ],
+      { k: 2, binaryThreshold: 2 },
+    );
+
+    expect(metrics.metricVersion).toBe(2);
+    expect(metrics.queryCount).toBe(3);
+    expect(metrics.precisionAtK).toBeCloseTo((1 + 1 / 2 + 0) / 3, 12);
+    // Only the first two queries define recall.
+    expect(metrics.recallAtK).toBeCloseTo((1 + 1 / 2) / 2, 12);
+    expect(metrics.mrr).toBeCloseTo((1 + 1 + 0) / 3, 12);
+    expect(metrics.ndcgAtK).toBeCloseTo((1 + 7 / (7 + 3 / Math.log2(3)) + 0) / 3, 12);
+
+    expect(evaluateRankingDataset([], { k: 10, binaryThreshold: 2 })).toMatchObject({
+      metricVersion: 2,
+      queryCount: 0,
+      precisionAtK: null,
+      recallAtK: null,
+      mrr: null,
+      ndcgAtK: null,
+    });
+  });
+});
+
+describe('metric version 2 invariants', () => {
+  const random = mulberry32(0x5eed);
+
+  it('keeps every score in range across seeded rankings', () => {
+    for (let iteration = 0; iteration < 200; iteration += 1) {
+      const documents = ['d0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6'];
+      const qrels = documents
+        .filter(() => random() < 0.7)
+        .map((documentId) => ({
+          documentId,
+          relevanceGrade: Math.floor(random() * 4),
+        }));
+      const hitDocuments = documents
+        .filter(() => random() < 0.7)
+        .sort(() => random() - 0.5);
+      const hits = hitDocuments.map((documentId, index) => ({
+        documentId,
+        rank: index + 1,
+      }));
+      const k = 1 + Math.floor(random() * 5);
+      const binaryThreshold = Math.floor(random() * 4);
+
+      const metrics = evaluateRankingQuery(
+        { id: `q${iteration}`, queryText: 'seeded', hits, qrels },
+        { k, binaryThreshold },
+      );
+
+      expect(metrics.precisionAtK).toBeGreaterThanOrEqual(0);
+      expect(metrics.precisionAtK).toBeLessThanOrEqual(1);
+      expect(metrics.reciprocalRank).toBeGreaterThanOrEqual(0);
+      expect(metrics.reciprocalRank).toBeLessThanOrEqual(1);
+      expect(metrics.ndcgAtK).toBeGreaterThanOrEqual(0);
+      expect(metrics.ndcgAtK).toBeLessThanOrEqual(1);
+      if (metrics.recallAtK !== null) {
+        expect(metrics.recallAtK).toBeGreaterThanOrEqual(0);
+        expect(metrics.recallAtK).toBeLessThanOrEqual(1);
+      }
+      expect(metrics.judgedResultCount + metrics.unjudgedResultCount).toBe(
+        metrics.resultCount,
+      );
+      expect(metrics.missingRelevantDocumentIds.length).toBeLessThanOrEqual(
+        metrics.relevantQrelCount,
+      );
+    }
+  });
+
+  it('does not decrease NDCG when a higher grade moves earlier', () => {
+    for (let iteration = 0; iteration < 100; iteration += 1) {
+      const documents = ['d0', 'd1', 'd2', 'd3', 'd4'];
+      const qrels = documents.map((documentId) => ({
+        documentId,
+        relevanceGrade: Math.floor(random() * 4),
+      }));
+      const gradeOf = new Map(qrels.map((qrel) => [qrel.documentId, qrel.relevanceGrade]));
+      const ordered = [...documents].sort(() => random() - 0.5);
+      const before = ordered.map((documentId, index) => ({ documentId, rank: index + 1 }));
+      const options = { k: 5, binaryThreshold: 2 };
+      const beforeScore = evaluateRankingQuery(
+        { id: 'q', queryText: 'before', hits: before, qrels },
+        options,
+      );
+
+      const pair = findEarlierHigherPair(ordered, gradeOf);
+      if (!pair) continue;
+      const [lowerIndex, higherIndex] = pair;
+      const swapped = [...ordered];
+      [swapped[lowerIndex], swapped[higherIndex]] = [
+        swapped[higherIndex]!,
+        swapped[lowerIndex]!,
+      ];
+      const after = swapped.map((documentId, index) => ({ documentId, rank: index + 1 }));
+      const afterScore = evaluateRankingQuery(
+        { id: 'q', queryText: 'after', hits: after, qrels },
+        options,
+      );
+
+      expect(afterScore.ndcgAtK).toBeGreaterThanOrEqual(beforeScore.ndcgAtK - 1e-12);
+    }
+  });
+});
+
+function findEarlierHigherPair(
+  ordered: string[],
+  gradeOf: Map<string, number>,
+): [number, number] | null {
+  for (let earlier = 0; earlier < ordered.length; earlier += 1) {
+    for (let later = earlier + 1; later < ordered.length; later += 1) {
+      if ((gradeOf.get(ordered[earlier]!) ?? 0) < (gradeOf.get(ordered[later]!) ?? 0)) {
+        return [earlier, later];
+      }
+    }
+  }
+  return null;
+}
+
+function mulberry32(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state |= 0;
+    state = (state + 0x6d2b79f5) | 0;
+    let value = Math.imul(state ^ (state >>> 15), 1 | state);
+    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+    return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}

@@ -5,19 +5,27 @@ import type {
   EvaluationRunRecord,
   JudgementRecord,
   NewJudgement,
-  NewResult,
+  NewRankingHit,
   QueryRecord,
+  RankingHitRecord,
+  RankingRecord,
 } from '../domain/records.js';
 import { HttpError } from '../errors/http-error.js';
-import { evaluateDataset } from '../metrics/ranking.js';
+import { evaluateRankingDataset } from '../metrics/ranking.js';
 
 export type EvaluationService = {
   createDataset(input: { name: string; description?: string }): Promise<DatasetRecord>;
   getDataset(id: string): Promise<DatasetDetails>;
-  addQuery(datasetId: string, input: { queryText: string; results: NewResult[] }): Promise<QueryRecord>;
-  addJudgements(items: NewJudgement[]): Promise<JudgementRecord[]>;
+  addQuery(datasetId: string, input: { queryText: string }): Promise<QueryRecord>;
+  replaceJudgements(queryId: string, items: NewJudgement[]): Promise<JudgementRecord[]>;
+  createRanking(datasetId: string, input: { name: string }): Promise<RankingRecord>;
+  replaceRankingHits(
+    rankingId: string,
+    queryId: string,
+    hits: NewRankingHit[],
+  ): Promise<RankingHitRecord[]>;
   runEvaluation(input: {
-    datasetId: string;
+    rankingId: string;
     k: number;
     binaryThreshold: number;
   }): Promise<EvaluationRunRecord>;
@@ -37,39 +45,41 @@ export function createEvaluationService(repository: EvaluationRepository): Evalu
     },
 
     async addQuery(datasetId, input) {
-      assertUniqueResults(input.results);
       const query = await repository.addQuery({ datasetId, ...input });
       if (!query) throw new HttpError(404, 'NOT_FOUND', 'Dataset not found');
       return query;
     },
 
-    async addJudgements(items) {
-      assertUniqueJudgementTargets(items);
-      return repository.addJudgements(items);
+    async replaceJudgements(queryId, items) {
+      assertUniqueJudgementDocuments(items);
+      return repository.replaceJudgements(queryId, items);
     },
 
-    async runEvaluation({ datasetId, k, binaryThreshold }) {
-      const dataset = await repository.getDataset(datasetId);
-      if (!dataset) throw new HttpError(404, 'NOT_FOUND', 'Dataset not found');
-      const metrics = evaluateDataset(
-        dataset.queries.map((query) => ({
-          id: query.id,
-          queryText: query.queryText,
-          results: query.results.map((result) => ({
-            resultId: result.resultId,
-            rank: result.rank,
-            relevanceGrade: result.judgement?.relevanceGrade ?? null,
-          })),
-        })),
-        { k, binaryThreshold },
-      );
+    async createRanking(datasetId, input) {
+      const ranking = await repository.createRanking({ datasetId, ...input });
+      if (!ranking) throw new HttpError(404, 'NOT_FOUND', 'Dataset not found');
+      return ranking;
+    },
+
+    async replaceRankingHits(rankingId, queryId, hits) {
+      assertUniqueRankingHits(hits);
+      assertContiguousRanks(hits);
+      return repository.replaceRankingHits({ rankingId, queryId, hits });
+    },
+
+    async runEvaluation({ rankingId, k, binaryThreshold }) {
+      const snapshot = await repository.loadEvaluationSnapshot(rankingId);
+      if (!snapshot) throw new HttpError(404, 'NOT_FOUND', 'Ranking not found');
+
+      const metrics = evaluateRankingDataset(snapshot.queries, { k, binaryThreshold });
       const run = await repository.createEvaluationRun({
-        datasetId,
+        rankingId,
         k,
         binaryThreshold,
+        metricVersion: metrics.metricVersion,
         metrics,
       });
-      if (!run) throw new HttpError(404, 'NOT_FOUND', 'Dataset not found');
+      if (!run) throw new HttpError(404, 'NOT_FOUND', 'Ranking not found');
       return run;
     },
 
@@ -81,27 +91,40 @@ export function createEvaluationService(repository: EvaluationRepository): Evalu
   };
 }
 
-function assertUniqueResults(results: NewResult[]) {
-  const ranks = new Set<number>();
-  const ids = new Set<string>();
-  for (const result of results) {
-    if (ranks.has(result.rank)) {
-      throw new HttpError(409, 'CONFLICT', `Duplicate rank ${result.rank}`);
+function assertUniqueJudgementDocuments(items: NewJudgement[]) {
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (seen.has(item.documentId)) {
+      throw new HttpError(409, 'CONFLICT', `Duplicate documentId ${item.documentId}`);
     }
-    if (ids.has(result.resultId)) {
-      throw new HttpError(409, 'CONFLICT', `Duplicate resultId ${result.resultId}`);
-    }
-    ranks.add(result.rank);
-    ids.add(result.resultId);
+    seen.add(item.documentId);
   }
 }
 
-function assertUniqueJudgementTargets(items: NewJudgement[]) {
-  const seen = new Set<string>();
-  for (const item of items) {
-    if (seen.has(item.searchResultId)) {
-      throw new HttpError(409, 'CONFLICT', 'Duplicate searchResultId in request');
+function assertUniqueRankingHits(hits: NewRankingHit[]) {
+  const ranks = new Set<number>();
+  const documents = new Set<string>();
+  for (const hit of hits) {
+    if (ranks.has(hit.rank)) {
+      throw new HttpError(409, 'CONFLICT', `Duplicate rank ${hit.rank}`);
     }
-    seen.add(item.searchResultId);
+    if (documents.has(hit.documentId)) {
+      throw new HttpError(409, 'CONFLICT', `Duplicate documentId ${hit.documentId}`);
+    }
+    ranks.add(hit.rank);
+    documents.add(hit.documentId);
+  }
+}
+
+function assertContiguousRanks(hits: NewRankingHit[]) {
+  const ranks = hits.map((hit) => hit.rank).sort((left, right) => left - right);
+  const contiguous = ranks.every((rank, index) => rank === index + 1);
+  if (!contiguous) {
+    throw new HttpError(
+      400,
+      'VALIDATION_ERROR',
+      'The request contains invalid fields',
+      [{ path: 'body.hits.rank', message: 'Ranks must be exactly 1..n with no gaps' }],
+    );
   }
 }

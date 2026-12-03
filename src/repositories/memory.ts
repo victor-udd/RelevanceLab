@@ -3,37 +3,43 @@ import type {
   DatasetRecord,
   EvaluationRepository,
   EvaluationRunRecord,
+  EvaluationSnapshot,
   JudgementRecord,
-  NewResult,
   QueryRecord,
-  SearchResultRecord,
+  RankingHitRecord,
+  RankingRecord,
+  StoredMetricsReport,
 } from '../domain/records.js';
 import { HttpError } from '../errors/http-error.js';
 
-type StoredQuery = {
-  id: string;
-  datasetId: string;
-  queryText: string;
-  createdAt: Date;
-};
+const KEY_SEPARATOR = '\u0000';
 
-type StoredResult = Omit<SearchResultRecord, 'judgement'>;
+function judgementKey(queryId: string, documentId: string): string {
+  return `${queryId}${KEY_SEPARATOR}${documentId}`;
+}
+
+function hitKey(rankingId: string, queryId: string, documentId: string): string {
+  return `${rankingId}${KEY_SEPARATOR}${queryId}${KEY_SEPARATOR}${documentId}`;
+}
 
 export function createMemoryRepository(): EvaluationRepository {
   const datasets = new Map<string, DatasetRecord>();
-  const queries = new Map<string, StoredQuery>();
-  const results = new Map<string, StoredResult>();
+  const queries = new Map<string, QueryRecord>();
   const judgements = new Map<string, JudgementRecord>();
+  const rankings = new Map<string, RankingRecord>();
+  const hits = new Map<string, RankingHitRecord>();
   const runs = new Map<string, EvaluationRunRecord>();
 
-  function resultsForQuery(queryId: string): SearchResultRecord[] {
-    return [...results.values()]
-      .filter((result) => result.queryId === queryId)
-      .sort((left, right) => left.rank - right.rank)
-      .map((result) => ({
-        ...result,
-        judgement: judgements.get(result.id) ?? null,
-      }));
+  function qrelsForQuery(queryId: string): JudgementRecord[] {
+    return [...judgements.values()]
+      .filter((judgement) => judgement.queryId === queryId)
+      .sort((left, right) => left.documentId.localeCompare(right.documentId));
+  }
+
+  function hitsForQuery(rankingId: string, queryId: string): RankingHitRecord[] {
+    return [...hits.values()]
+      .filter((hit) => hit.rankingId === rankingId && hit.queryId === queryId)
+      .sort((left, right) => left.rank - right.rank);
   }
 
   return {
@@ -51,64 +57,146 @@ export function createMemoryRepository(): EvaluationRepository {
     async getDataset(id) {
       const dataset = datasets.get(id);
       if (!dataset) return null;
-      const datasetQueries: QueryRecord[] = [...queries.values()]
+      const datasetQueries = [...queries.values()]
         .filter((query) => query.datasetId === id)
         .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
-        .map((query) => ({
-          ...query,
-          results: resultsForQuery(query.id),
-        }));
-      return { ...dataset, queries: datasetQueries };
+        .map((query) => {
+          const qrels = qrelsForQuery(query.id);
+          return { ...query, qrels, qrelCount: qrels.length };
+        });
+      const datasetRankings = [...rankings.values()]
+        .filter((ranking) => ranking.datasetId === id)
+        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());
+      return { ...dataset, queries: datasetQueries, rankings: datasetRankings };
     },
 
-    async addQuery({ datasetId, queryText, results: incoming }) {
+    async addQuery({ datasetId, queryText }) {
       if (!datasets.has(datasetId)) return null;
-      const query: StoredQuery = {
+      const query: QueryRecord = {
         id: randomUUID(),
         datasetId,
         queryText,
         createdAt: new Date(),
       };
       queries.set(query.id, query);
-      const stored = incoming.map((result) => storeResult(query.id, result));
-      return { ...query, results: stored };
+      return query;
     },
 
-    async addJudgements(items) {
-      for (const item of items) {
-        if (!results.has(item.searchResultId)) {
-          throw new HttpError(404, 'NOT_FOUND', 'Search result not found');
-        }
-        if (judgements.has(item.searchResultId)) {
-          throw new HttpError(
-            409,
-            'CONFLICT',
-            'A judgement already exists for this search result',
-          );
+    async replaceJudgements(queryId, items) {
+      if (!queries.has(queryId)) {
+        throw new HttpError(404, 'NOT_FOUND', 'Query not found');
+      }
+
+      const keep = new Set(items.map((item) => item.documentId));
+      for (const [key, judgement] of judgements) {
+        if (judgement.queryId === queryId && !keep.has(judgement.documentId)) {
+          judgements.delete(key);
         }
       }
 
       return items.map((item) => {
-        const judgement: JudgementRecord = {
-          id: randomUUID(),
-          searchResultId: item.searchResultId,
-          relevanceGrade: item.relevanceGrade,
-          reviewer: item.reviewer,
-          createdAt: new Date(),
-        };
-        judgements.set(item.searchResultId, judgement);
+        const key = judgementKey(queryId, item.documentId);
+        const existing = judgements.get(key);
+        const judgement: JudgementRecord = existing
+          ? {
+              ...existing,
+              relevanceGrade: item.relevanceGrade,
+              reviewer: item.reviewer,
+            }
+          : {
+              id: randomUUID(),
+              queryId,
+              documentId: item.documentId,
+              relevanceGrade: item.relevanceGrade,
+              reviewer: item.reviewer,
+              createdAt: new Date(),
+            };
+        judgements.set(key, judgement);
         return judgement;
       });
     },
 
-    async createEvaluationRun({ datasetId, k, binaryThreshold, metrics }) {
+    async createRanking({ datasetId, name }) {
       if (!datasets.has(datasetId)) return null;
-      const run: EvaluationRunRecord = {
+      const duplicate = [...rankings.values()].some(
+        (ranking) => ranking.datasetId === datasetId && ranking.name === name,
+      );
+      if (duplicate) {
+        throw new HttpError(
+          409,
+          'CONFLICT',
+          'A ranking with this name already exists in the dataset',
+        );
+      }
+      const ranking: RankingRecord = {
         id: randomUUID(),
         datasetId,
+        name,
+        createdAt: new Date(),
+      };
+      rankings.set(ranking.id, ranking);
+      return ranking;
+    },
+
+    async replaceRankingHits({ rankingId, queryId, hits: incoming }) {
+      const ranking = rankings.get(rankingId);
+      if (!ranking) {
+        throw new HttpError(404, 'NOT_FOUND', 'Ranking not found');
+      }
+      const query = queries.get(queryId);
+      if (!query || query.datasetId !== ranking.datasetId) {
+        throw new HttpError(404, 'NOT_FOUND', 'Query not found in the ranking dataset');
+      }
+
+      for (const [key, hit] of hits) {
+        if (hit.rankingId === rankingId && hit.queryId === queryId) {
+          hits.delete(key);
+        }
+      }
+
+      return incoming.map((item) => {
+        const hit: RankingHitRecord = {
+          id: randomUUID(),
+          rankingId,
+          queryId,
+          documentId: item.documentId,
+          rank: item.rank,
+        };
+        hits.set(hitKey(rankingId, queryId, item.documentId), hit);
+        return hit;
+      });
+    },
+
+    async loadEvaluationSnapshot(rankingId): Promise<EvaluationSnapshot | null> {
+      const ranking = rankings.get(rankingId);
+      if (!ranking) return null;
+      const datasetQueries = [...queries.values()]
+        .filter((query) => query.datasetId === ranking.datasetId)
+        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
+        .map((query) => ({
+          id: query.id,
+          queryText: query.queryText,
+          hits: hitsForQuery(rankingId, query.id).map((hit) => ({
+            documentId: hit.documentId,
+            rank: hit.rank,
+          })),
+          qrels: qrelsForQuery(query.id).map((qrel) => ({
+            documentId: qrel.documentId,
+            relevanceGrade: qrel.relevanceGrade,
+          })),
+        }));
+      return { ranking, queries: datasetQueries };
+    },
+
+    async createEvaluationRun({ rankingId, k, binaryThreshold, metricVersion, metrics }) {
+      if (!rankings.has(rankingId)) return null;
+      const run: EvaluationRunRecord = {
+        id: randomUUID(),
+        rankingId,
         k,
         binaryThreshold,
-        metrics,
+        metricVersion,
+        metrics: metrics as StoredMetricsReport,
         createdAt: new Date(),
       };
       runs.set(run.id, run);
@@ -119,18 +207,4 @@ export function createMemoryRepository(): EvaluationRepository {
       return runs.get(id) ?? null;
     },
   };
-
-  function storeResult(queryId: string, result: NewResult): SearchResultRecord {
-    const row: StoredResult = {
-      id: randomUUID(),
-      queryId,
-      resultId: result.resultId,
-      rank: result.rank,
-      title: result.title ?? null,
-      url: result.url ?? null,
-      snippet: result.snippet ?? null,
-    };
-    results.set(row.id, row);
-    return { ...row, judgement: null };
-  }
 }
