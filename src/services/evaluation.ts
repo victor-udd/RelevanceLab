@@ -1,7 +1,10 @@
 import type {
+  ComparableEvaluationRun,
+  ComparedMetric,
   CursorPosition,
   DatasetDetails,
   DatasetRecord,
+  EvaluationComparison,
   EvaluationRepository,
   EvaluationRunRecord,
   EvaluationRunSummary,
@@ -10,13 +13,15 @@ import type {
   NewRankingHit,
   PaginatedResponse,
   PaginatedResult,
+  QueryComparison,
   QueryRecord,
   RankingHitRecord,
   RankingRecord,
+  RunComparisonSide,
 } from '../domain/records.js';
 import { HttpError } from '../errors/http-error.js';
 import { evaluateRankingDataset } from '../metrics/ranking.js';
-import { encodeCursor, type CursorResource } from '../pagination/cursor.js';
+import { compareUuid, encodeCursor, type CursorResource } from '../pagination/cursor.js';
 
 export type EvaluationService = {
   createDataset(input: { name: string; description?: string }): Promise<DatasetRecord>;
@@ -43,6 +48,10 @@ export type EvaluationService = {
     binaryThreshold: number;
   }): Promise<EvaluationRunRecord>;
   getEvaluation(id: string): Promise<EvaluationRunRecord>;
+  compareEvaluations(input: {
+    baselineRunId: string;
+    candidateRunId: string;
+  }): Promise<EvaluationComparison>;
 };
 
 export function createEvaluationService(repository: EvaluationRepository): EvaluationService {
@@ -120,6 +129,124 @@ export function createEvaluationService(repository: EvaluationRepository): Evalu
       if (!run) throw new HttpError(404, 'NOT_FOUND', 'Evaluation not found');
       return run;
     },
+
+    async compareEvaluations({ baselineRunId, candidateRunId }) {
+      const [baseline, candidate] = await Promise.all([
+        repository.getComparableEvaluationRun(baselineRunId),
+        repository.getComparableEvaluationRun(candidateRunId),
+      ]);
+      if (!baseline || !candidate) {
+        throw new HttpError(404, 'NOT_FOUND', 'Evaluation run not found');
+      }
+      assertComparable(baseline, candidate);
+      return buildComparison(baseline, candidate);
+    },
+  };
+}
+
+function assertComparable(
+  baseline: ComparableEvaluationRun,
+  candidate: ComparableEvaluationRun,
+) {
+  const mismatches: Array<{ path: string; message: string }> = [];
+  if (baseline.datasetId !== candidate.datasetId) {
+    mismatches.push({ path: 'datasetId', message: 'Runs must belong to the same dataset' });
+  }
+  if (baseline.k !== candidate.k) {
+    mismatches.push({ path: 'k', message: 'Runs must use the same k' });
+  }
+  if (baseline.binaryThreshold !== candidate.binaryThreshold) {
+    mismatches.push({
+      path: 'binaryThreshold',
+      message: 'Runs must use the same binaryThreshold',
+    });
+  }
+  if (baseline.metricVersion !== candidate.metricVersion) {
+    mismatches.push({
+      path: 'metricVersion',
+      message: 'Runs must use the same metricVersion',
+    });
+  }
+  if (mismatches.length > 0) {
+    throw new HttpError(409, 'CONFLICT', 'Evaluation runs are not compatible', mismatches);
+  }
+}
+
+function buildComparison(
+  baseline: ComparableEvaluationRun,
+  candidate: ComparableEvaluationRun,
+): EvaluationComparison {
+  const baselineQueries = new Map(
+    baseline.metrics.queries.map((query) => [query.queryId, query]),
+  );
+  const candidateQueries = new Map(
+    candidate.metrics.queries.map((query) => [query.queryId, query]),
+  );
+  const queryIds = [...new Set([...baselineQueries.keys(), ...candidateQueries.keys()])].sort(
+    compareUuid,
+  );
+
+  const queries: QueryComparison[] = queryIds.map((queryId) => {
+    const baselineQuery = baselineQueries.get(queryId);
+    const candidateQuery = candidateQueries.get(queryId);
+    return {
+      queryId,
+      queryText: baselineQuery?.queryText ?? candidateQuery?.queryText ?? '',
+      metrics: {
+        precisionAtK: compareMetric(
+          baselineQuery?.precisionAtK ?? null,
+          candidateQuery?.precisionAtK ?? null,
+        ),
+        recallAtK: compareMetric(
+          baselineQuery?.recallAtK ?? null,
+          candidateQuery?.recallAtK ?? null,
+        ),
+        reciprocalRank: compareMetric(
+          baselineQuery?.reciprocalRank ?? null,
+          candidateQuery?.reciprocalRank ?? null,
+        ),
+        ndcgAtK: compareMetric(
+          baselineQuery?.ndcgAtK ?? null,
+          candidateQuery?.ndcgAtK ?? null,
+        ),
+      },
+    };
+  });
+
+  return {
+    baseline: toComparisonSide(baseline),
+    candidate: toComparisonSide(candidate),
+    metrics: {
+      precisionAtK: compareMetric(baseline.metrics.precisionAtK, candidate.metrics.precisionAtK),
+      recallAtK: compareMetric(baseline.metrics.recallAtK, candidate.metrics.recallAtK),
+      mrr: compareMetric(baseline.metrics.mrr, candidate.metrics.mrr),
+      ndcgAtK: compareMetric(baseline.metrics.ndcgAtK, candidate.metrics.ndcgAtK),
+    },
+    queries,
+  };
+}
+
+function toComparisonSide(run: ComparableEvaluationRun): RunComparisonSide {
+  return {
+    id: run.id,
+    rankingId: run.rankingId,
+    datasetId: run.datasetId,
+    k: run.k,
+    binaryThreshold: run.binaryThreshold,
+    metricVersion: run.metricVersion,
+    createdAt: run.createdAt,
+    queryCount: run.metrics.queryCount,
+  };
+}
+
+function compareMetric(
+  baseline: number | null,
+  candidate: number | null,
+): ComparedMetric {
+  return {
+    baseline,
+    candidate,
+    delta: baseline === null || candidate === null ? null : candidate - baseline,
   };
 }
 

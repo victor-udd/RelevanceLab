@@ -95,6 +95,13 @@ export const evaluationIdSchema = z.object({
   }),
 });
 
+export const compareEvaluationsSchema = z.object({
+  body: z.object({
+    baselineRunId: z.uuid(),
+    candidateRunId: z.uuid(),
+  }),
+});
+
 export type CreateDatasetBody = z.infer<typeof createDatasetSchema>['body'];
 export type ListDatasetsQuery = z.infer<typeof listDatasetsSchema>['query'];
 export type ListRankingEvaluationsParams = z.infer<
@@ -114,3 +121,4 @@ export type ReplaceRankingHitsBody = z.infer<typeof replaceRankingHitsSchema>['b
 export type ReplaceRankingHitsParams = z.infer<typeof replaceRankingHitsSchema>['params'];
 export type RunEvaluationBody = z.infer<typeof runEvaluationSchema>['body'];
 export type EvaluationIdParams = z.infer<typeof evaluationIdSchema>['params'];
+export type CompareEvaluationsBody = z.infer<typeof compareEvaluationsSchema>['body'];

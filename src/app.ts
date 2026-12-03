@@ -9,6 +9,7 @@ import { createRankingController } from './controllers/rankings.js';
 import { errorHandler, notFound } from './middleware/error.js';
 import { requestId } from './middleware/request-id.js';
 import { requestLogger } from './middleware/request-logger.js';
+import { createComparisonRouter } from './routes/comparisons.js';
 import { createDatasetRouter } from './routes/datasets.js';
 import { createEvaluationRouter } from './routes/evaluations.js';
 import { healthRouter } from './routes/health.js';
@@ -33,7 +34,9 @@ export function createApp({ repository }: { repository: EvaluationRepository }) 
   app.use('/api/datasets', createDatasetRouter(createDatasetController(service)));
   app.use('/api/queries', createJudgementRouter(createJudgementController(service)));
   app.use('/api/rankings', createRankingRouter(createRankingController(service)));
-  app.use('/api/evaluations', createEvaluationRouter(createEvaluationController(service)));
+  const evaluationController = createEvaluationController(service);
+  app.use('/api/evaluations', createEvaluationRouter(evaluationController));
+  app.use('/api/comparisons', createComparisonRouter(evaluationController));
 
   app.use(notFound);
   app.use(errorHandler);

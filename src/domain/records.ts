@@ -275,4 +275,5 @@ export type EvaluationRepository = {
     after: CursorPosition | null;
   }): Promise<PaginatedResult<EvaluationRunRecord> | null>;
   getEvaluationRun(id: string): Promise<EvaluationRunRecord | null>;
+  getComparableEvaluationRun(id: string): Promise<ComparableEvaluationRun | null>;
 };

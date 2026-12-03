@@ -273,6 +273,20 @@ export function createPrismaRepository(prisma: PrismaClient): EvaluationReposito
       if (!run) return null;
       return { ...run, metrics: run.metrics as StoredMetricsReport };
     },
+
+    async getComparableEvaluationRun(id) {
+      const run = await prisma.evaluationRun.findUnique({
+        where: { id },
+        include: { ranking: { select: { datasetId: true } } },
+      });
+      if (!run) return null;
+      const { ranking, ...record } = run;
+      return {
+        ...record,
+        metrics: record.metrics as StoredMetricsReport,
+        datasetId: ranking.datasetId,
+      };
+    },
   };
 }
 

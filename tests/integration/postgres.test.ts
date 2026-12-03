@@ -287,6 +287,44 @@ describe.skipIf(!databaseUrl)('postgres repository', () => {
     expect(seen).toEqual(expected);
   });
 
+  it('compares compatible runs with their stored dataset and metrics', async () => {
+    const { request, datasetId, queryId } = await seedDatasetWithQuery();
+    const ideal = await seedRanking(datasetId, 'ideal');
+    const reversed = await seedRanking(datasetId, 'reversed');
+    await request(app)
+      .put(`/api/queries/${queryId}/judgements`)
+      .send({
+        judgements: [
+          { documentId: 'a', relevanceGrade: 3, reviewer: 'ada' },
+          { documentId: 'b', relevanceGrade: 2, reviewer: 'ada' },
+        ],
+      });
+    await request(app)
+      .put(`/api/rankings/${ideal}/queries/${queryId}/hits`)
+      .send({ hits: [{ documentId: 'a', rank: 1 }, { documentId: 'b', rank: 2 }] });
+    await request(app)
+      .put(`/api/rankings/${reversed}/queries/${queryId}/hits`)
+      .send({ hits: [{ documentId: 'b', rank: 1 }, { documentId: 'a', rank: 2 }] });
+
+    const baseline = await request(app)
+      .post('/api/evaluations')
+      .send({ rankingId: ideal, k: 2 });
+    const candidate = await request(app)
+      .post('/api/evaluations')
+      .send({ rankingId: reversed, k: 2 });
+
+    const response = await request(app)
+      .post('/api/comparisons')
+      .send({ baselineRunId: baseline.body.data.id, candidateRunId: candidate.body.data.id });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.baseline.datasetId).toBe(datasetId);
+    expect(response.body.data.candidate.datasetId).toBe(datasetId);
+    expect(response.body.data.metrics.ndcgAtK.baseline).toBe(1);
+    expect(response.body.data.metrics.ndcgAtK.delta).toBeLessThan(0);
+    expect(response.body.data.queries[0].queryId).toBe(queryId);
+  });
+
   it('enforces unique and check constraints in the database', async () => {
     const { datasetId, queryId } = await seedDatasetWithQuery();
     const rankingId = await seedRanking(datasetId);

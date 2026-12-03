@@ -229,5 +229,13 @@ export function createMemoryRepository(): EvaluationRepository {
     async getEvaluationRun(id) {
       return runs.get(id) ?? null;
     },
+
+    async getComparableEvaluationRun(id) {
+      const run = runs.get(id);
+      if (!run) return null;
+      const ranking = rankings.get(run.rankingId);
+      if (!ranking) return null;
+      return { ...run, datasetId: ranking.datasetId };
+    },
   };
 }
