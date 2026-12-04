@@ -63,7 +63,7 @@ describe('RelevanceLab API', () => {
   let app: Express;
 
   beforeEach(() => {
-    app = createApp({ repository: createMemoryRepository() });
+    app = createApp({ repository: createMemoryRepository(), readiness: { check: async () => {} } });
   });
 
   it('reports health', async () => {
@@ -380,7 +380,7 @@ describe('RelevanceLab API', () => {
     repository.createDataset = async () => {
       throw new Error('connect ECONNREFUSED password=super-secret');
     };
-    const failing = createApp({ repository });
+    const failing = createApp({ repository, readiness: { check: async () => {} } });
     const response = await request(failing).post('/api/datasets').send({ name: 'x' });
 
     expect(response.status).toBe(500);

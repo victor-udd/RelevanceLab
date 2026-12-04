@@ -76,6 +76,29 @@ export const openApiSpec = {
         },
       },
     },
+    '/ready': {
+      get: {
+        summary: 'Readiness check',
+        responses: {
+          200: jsonResponse(
+            'Service is ready',
+            envelope({
+              type: 'object',
+              required: ['status', 'checks'],
+              properties: {
+                status: { type: 'string', enum: ['ready'] },
+                checks: {
+                  type: 'object',
+                  required: ['database'],
+                  properties: { database: { type: 'string', enum: ['ok'] } },
+                },
+              },
+            }),
+          ),
+          503: errorResponse('Service is not ready'),
+        },
+      },
+    },
     '/openapi.json': {
       get: {
         summary: 'This document',

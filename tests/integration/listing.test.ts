@@ -83,7 +83,7 @@ describe('dataset listing', () => {
   let app: Express;
 
   beforeEach(() => {
-    app = createApp({ repository: createMemoryRepository() });
+    app = createApp({ repository: createMemoryRepository(), readiness: { check: async () => {} } });
   });
 
   it('returns an empty page with consistent metadata', async () => {
@@ -167,7 +167,7 @@ describe('evaluation run listing', () => {
   let app: Express;
 
   beforeEach(() => {
-    app = createApp({ repository: createMemoryRepository() });
+    app = createApp({ repository: createMemoryRepository(), readiness: { check: async () => {} } });
   });
 
   it('returns an empty page for a ranking without runs', async () => {

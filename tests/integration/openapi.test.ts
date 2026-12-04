@@ -94,13 +94,13 @@ function responseSchema(operationValue: Operation, status: string): ResponseSche
 
 describe('OpenAPI contract', () => {
   it('documents every registered route and nothing else', () => {
-    const app = createApp({ repository: createMemoryRepository() });
+    const app = createApp({ repository: createMemoryRepository(), readiness: { check: async () => {} } });
 
     expect(documentedOperations()).toEqual(collectRegisteredOperations(app));
   });
 
   it('serves the same document at /openapi.json', async () => {
-    const app = createApp({ repository: createMemoryRepository() });
+    const app = createApp({ repository: createMemoryRepository(), readiness: { check: async () => {} } });
     const response = await request(app).get('/openapi.json');
 
     expect(response.status).toBe(200);
@@ -177,7 +177,6 @@ describe('OpenAPI contract', () => {
   });
 
   it('does not document routes or behavior that are not live', () => {
-    expect(documentedPaths()).not.toHaveProperty('/ready');
     expect(documentedPaths()).not.toHaveProperty('/api/datasets/{id}/delete');
   });
 });

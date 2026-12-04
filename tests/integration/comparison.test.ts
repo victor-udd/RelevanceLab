@@ -145,7 +145,7 @@ describe('evaluation comparison', () => {
 
   beforeEach(() => {
     repository = createMemoryRepository();
-    app = createApp({ repository });
+    app = createApp({ repository, readiness: { check: async () => {} } });
   });
 
   it('compares compatible runs using their stored metric values', async () => {

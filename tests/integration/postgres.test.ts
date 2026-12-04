@@ -17,7 +17,14 @@ describe.skipIf(!databaseUrl)('postgres repository', () => {
     prisma = new PrismaClient({ datasourceUrl: databaseUrl });
     await prisma.$connect();
     repository = createPrismaRepository(prisma);
-    app = createApp({ repository });
+    app = createApp({
+      repository,
+      readiness: {
+        check: async () => {
+          await prisma.$queryRawUnsafe('SELECT 1');
+        },
+      },
+    });
   }, 30_000);
 
   beforeEach(async () => {
