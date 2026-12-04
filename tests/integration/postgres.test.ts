@@ -1,7 +1,7 @@
-import type { PrismaClient } from '@prisma/client';
 import type { Express } from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { EvaluationRepository } from '../../src/domain/records.js';
+import type { PrismaClient } from '../../src/generated/prisma/client.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -11,10 +11,10 @@ describe.skipIf(!databaseUrl)('postgres repository', () => {
   let app: Express;
 
   beforeAll(async () => {
-    const { PrismaClient } = await import('@prisma/client');
+    const { createPrismaClient } = await import('../../src/db/prisma.js');
     const { createPrismaRepository } = await import('../../src/repositories/prisma.js');
     const { createApp } = await import('../../src/app.js');
-    prisma = new PrismaClient({ datasourceUrl: databaseUrl });
+    prisma = createPrismaClient(databaseUrl!);
     await prisma.$connect();
     repository = createPrismaRepository(prisma);
     app = createApp({

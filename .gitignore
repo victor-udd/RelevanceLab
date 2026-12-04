@@ -83,6 +83,9 @@ out
 dist
 .output
 
+# Generated Prisma client (run `npm run db:generate`)
+src/generated/
+
 # NitroJS
 .nitro/
 

@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type { ReadinessProbe } from '../domain/readiness.js';
 
 // NOTE: The timeout below is an application-level deadline for the probe result.

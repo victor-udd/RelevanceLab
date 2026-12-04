@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { PrismaClient } from '../../src/generated/prisma/client.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const migrationUrl = new URL(
@@ -42,8 +42,8 @@ describe.skipIf(!databaseUrl)('legacy ranking migration', () => {
   let prisma: PrismaClient;
 
   beforeAll(async () => {
-    const { PrismaClient } = await import('@prisma/client');
-    prisma = new PrismaClient({ datasourceUrl: databaseUrl });
+    const { createPrismaClient } = await import('../../src/db/prisma.js');
+    prisma = createPrismaClient(databaseUrl!);
     await prisma.$connect();
   }, 30_000);
 

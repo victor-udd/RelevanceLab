@@ -20,11 +20,12 @@
     "db:status": "prisma migrate status"
   },
   "engines": {
-    "node": ">=22.9.0"
+    "node": ">=22.12.0"
   },
   "license": "MIT",
   "dependencies": {
-    "@prisma/client": "^6.19.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "helmet": "^8.1.0",
@@ -36,16 +37,19 @@
     "@types/express": "^5.0.6",
     "@types/node": "^24.10.1",
     "@types/supertest": "^6.0.3",
-    "prisma": "^6.19.3",
+    "prisma": "7.10.1",
     "supertest": "^7.1.4",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
   },
+  "overrides": {
+    "effect": "3.22.6"
+  },
   "allowScripts": {
     "esbuild@0.28.2": true,
-    "@prisma/client@6.19.3": true,
-    "prisma@6.19.3": true,
-    "@prisma/engines@6.19.3": true
+    "@prisma/client@7.10.1": true,
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true
   }
 }
